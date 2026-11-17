@@ -7,6 +7,20 @@
  */
 
 const { bullets, compose, confidenceFrom, matchSkills, money, percent, round, source } = require('../helpers');
+const { extractCandidateProposals } = require('../candidate-extraction');
+
+const FIELD_LABELS = {
+  fullName: 'Name',
+  email: 'Email',
+  phone: 'Phone',
+  currentTitle: 'Current title',
+  currentCompany: 'Current company',
+  experienceYears: 'Experience (years)',
+  noticePeriodDays: 'Notice period (days)',
+  education: 'Education',
+  skills: 'Skills',
+  certifications: 'Certifications',
+};
 
 const QUESTION_BANK = {
   behavioural: [
@@ -236,7 +250,37 @@ module.exports = [
       }
 
       const job = candidate ? db.byId('jobs', candidate.jobId) : null;
-      const facts = candidate
+      const proposals = cvText ? extractCandidateProposals(cvText) : [];
+      const find = (field) => proposals.find((item) => item.field === field);
+      const text = (value) => (Array.isArray(value) ? value.join(', ') : String(value));
+
+      const lower = (list) => (list || []).map((item) => String(item).toLowerCase());
+      const differences = [];
+      if (candidate) {
+        const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+        for (const [field, label] of [
+          ['fullName', 'Name'], ['email', 'Email'], ['phone', 'Phone'], ['currentTitle', 'Current title'],
+          ['currentCompany', 'Current company'], ['education', 'Education'],
+        ]) {
+          const found = find(field);
+          if (found && candidate[field] && !same(found.value, candidate[field])) {
+            differences.push(`${label}: the CV says "${text(found.value)}", the record says "${candidate[field]}"`);
+          }
+        }
+        const years = find('experienceYears');
+        if (years && Number(candidate.experienceYears) !== years.value) {
+          differences.push(`Experience: the CV says ${years.value} year(s), the record says ${candidate.experienceYears}`);
+        }
+        const skills = find('skills');
+        if (skills) {
+          const known = new Set(lower(candidate.skills));
+          const added = skills.value.filter((skill) => !known.has(skill.toLowerCase()));
+          if (added.length) differences.push(`Skills in the CV but not on the record: ${added.join(', ')}`);
+        }
+      }
+
+      const fromCv = proposals.map((item) => `${FIELD_LABELS[item.field] || item.field}: ${text(item.value)}`);
+      const recorded = candidate
         ? [
             `Applied for: ${job ? job.title : candidate.jobId}`,
             `Experience: ${candidate.experienceYears} year(s)`,
@@ -249,15 +293,33 @@ module.exports = [
           ]
         : [`CV text length: ${cvText.split(/\s+/).length} words`];
 
-      const summary = candidate
-        ? `${candidate.fullName} has ${candidate.experienceYears} year(s) of experience, currently working as ${candidate.currentTitle} at ${candidate.currentCompany}. Their recorded skills cover ${candidate.skills.slice(0, 4).join(', ')}.`
-        : 'Summary built from the uploaded CV text only — no candidate record is linked yet.';
+      let summary;
+      if (cvText) {
+        const name = find('fullName');
+        const years = find('experienceYears');
+        const title = find('currentTitle');
+        const company = find('currentCompany');
+        const skills = find('skills');
+        summary = proposals.length
+          ? `${name ? name.value : 'The candidate'}${years ? ` reports ${years.value} year(s) of experience` : ' has no experience stated'}${title ? `, most recently as ${title.value}${company ? ` at ${company.value}` : ''}` : ''}. ${skills ? `Skills listed include ${skills.value.slice(0, 5).join(', ')}.` : 'No skills section was found.'}`
+          : 'No candidate details could be read from this CV text. Check the text that was read, or enter the details by hand.';
+      } else {
+        summary = `${candidate.fullName} has ${candidate.experienceYears} year(s) of experience, currently working as ${candidate.currentTitle} at ${candidate.currentCompany}. Their recorded skills cover ${candidate.skills.slice(0, 4).join(', ')}. No CV text was supplied, so this restates the record only.`;
+      }
+
+      const title = candidate ? `CV summary — ${candidate.fullName}` : 'CV summary — uploaded document';
 
       return {
         output: compose([
-          candidate ? `CV summary — ${candidate.fullName}` : 'CV summary — uploaded document',
+          title,
           summary,
-          bullets(facts),
+          cvText && fromCv.length ? `Read from the CV\n${bullets(fromCv)}` : null,
+          cvText && candidate
+            ? differences.length
+              ? `Differs from the record\n${bullets(differences)}`
+              : 'Nothing in the CV conflicts with the record.'
+            : null,
+          cvText ? null : `On the record\n${bullets(recorded)}`,
           'Verify the claims in the CV during the interview; nothing here has been checked against evidence.',
         ]),
         sources: [
@@ -265,9 +327,19 @@ module.exports = [
           cvText ? source('document', 'cv-upload', 'CV text supplied by the browser') : null,
           job ? source('dataset', job.id, `Job: ${job.title}`) : null,
         ].filter(Boolean),
-        confidence: confidenceFrom({ evidence: candidate ? candidate.skills.length : 3, max: 0.72 }),
-        limitation: 'A restatement of recorded data, not verified fact. It must not be used on its own to screen anyone out.',
-        data: candidate ? { candidateId: candidate.id, skills: candidate.skills } : { skills: [] },
+        confidence: confidenceFrom({ evidence: cvText ? proposals.length : candidate.skills.length, max: 0.72 }),
+        limitation: cvText
+          ? 'Pattern matching over the CV text, not understanding: names, dates and employers can be misread, especially from scans. Confirm each field before it is saved, and do not use this on its own to screen anyone out.'
+          : 'A restatement of recorded data, not verified fact. It must not be used on its own to screen anyone out.',
+        data: {
+          target: 'candidate',
+          candidateId: candidate ? candidate.id : null,
+          proposals,
+          skills: find('skills') ? find('skills').value : candidate ? candidate.skills : [],
+          certifications: find('certifications') ? find('certifications').value : [],
+          differences,
+          decisionAllowed: false,
+        },
       };
     },
   },

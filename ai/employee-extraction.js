@@ -254,4 +254,9 @@ function extractEmployeeProposals(text) {
   return proposals;
 }
 
-module.exports = { extractEmployeeProposals, toIsoDate };
+module.exports = {
+  extractEmployeeProposals,
+  toIsoDate,
+  // Shared with the candidate extractor, which reads the same kind of document.
+  helpers: { labelled, parseEducation, parseExperience, EMAIL, PHONE, SKILL_WORDS },
+};
