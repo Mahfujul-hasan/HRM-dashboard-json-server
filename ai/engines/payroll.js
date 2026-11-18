@@ -1,224 +1,103 @@
 /**
  * Payroll validation (requirements §5.9).
  *
- * Finds the data problems that make a payroll run wrong — missing attendance, outliers,
- * duplicates, negative net pay — before HR finalises it. It never computes or approves the
- * final salary; the payroll calculation itself stays in the payroll service.
+ * Reads the month's calculated pay and finds what makes a run wrong before HR finalises it:
+ * missing attendance, duplicates, pay outliers and unusual deductions. It never computes or
+ * approves a salary — the calculation is `payroll-calc.js`, run here only to have something to
+ * check — and its output carries no money, because an AI result is stored and shown before anyone
+ * has asked to see pay.
  */
 
-const { bullets, compose, confidenceFrom, money, monthKey, percent, round, source, stats, table } = require('../helpers');
+const { analyzePayroll, previousMonth } = require('../payroll-model');
+const { calculateRun } = require('../../payroll-calc');
+const { bullets, compose, confidenceFrom, monthKey, source } = require('../helpers');
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
 
 module.exports = [
   {
     id: 'payroll-validation',
     module: 'payroll',
     label: 'Payroll Validation',
-    purpose: 'Flags missing attendance, odd deductions and salary outliers',
+    purpose: 'Flags missing attendance, duplicates, pay outliers and unusual deductions',
     input: {
       payrollRunId: 'string — the run to validate (or give a month)',
       month: 'string — YYYY-MM',
     },
     prompt: (input) => `Validate payroll for ${input.payrollRunId || input.month}`,
 
-    run({ input, db, now }) {
-      const runs = db.get('payrollRuns');
-      const run = input.payrollRunId
-        ? runs.find((item) => item.id === input.payrollRunId)
-        : runs.find((item) => item.month === (input.month || monthKey(now)));
+    run({ input, db, settings, now }) {
+      const today = now.toISOString().slice(0, 10);
 
-      if (!run) {
-        throw Object.assign(new Error('No payroll run found for the given id or month'), { status: 404 });
+      let month = input.month || monthKey(now);
+      if (input.payrollRunId) {
+        const run = db.get('payrollRuns').find((item) => item.id === input.payrollRunId);
+        if (!run) throw fail(404, 'No payroll run found for the given id');
+        month = run.month;
       }
+      if (!MONTH.test(month)) throw fail(400, 'month must be YYYY-MM');
+      if (month > today.slice(0, 7)) throw fail(400, `${month} has not started, so there is nothing to validate yet`);
 
+      const saved = db.get('payslips');
+      const run = db.get('payrollRuns').find((item) => item.month === month) || null;
       const employees = db.get('employees');
-      const structures = db.get('salaryStructures').filter((structure) => structure.isCurrent);
-      const payslips = db.get('payslips').filter((payslip) => payslip.payrollRunId === run.id);
-      const attendance = db.get('attendance').filter((record) => record.date.startsWith(run.month));
-      const designations = db.get('designations');
+      const structures = db.get('salaryStructures');
 
-      const eligible = employees.filter((employee) => {
-        const joined = employee.joiningDate;
-        const left = employee.exit ? employee.exit.lastWorkingDate : null;
-        return joined <= run.periodEnd && (!left || left >= run.periodStart);
+      const result = calculateRun({
+        month,
+        employees,
+        structures,
+        attendance: db.get('attendance').filter((record) => record.date.startsWith(month)),
+        leaveTypes: db.get('leaveTypes'),
+        holidays: db.get('holidays'),
+        settings,
+        asOf: today,
       });
 
-      const issues = [];
+      // Payslips already saved for this month belong to a finalized run; they are not
+      // "duplicates" of the calculation of that same run, so only a draft is compared.
+      const analysis = analyzePayroll({
+        result,
+        employees,
+        designations: db.get('designations'),
+        structures,
+        saved: run && run.status === 'finalized' ? saved.filter((slip) => slip.month !== month) : saved,
+      });
+      const { findings, bySeverity, blockingCount } = analysis;
 
-      // 1. Attendance coverage, per employee in the run.
-      const attendanceByEmployee = new Map();
-      for (const record of attendance) {
-        attendanceByEmployee.set(record.employeeId, (attendanceByEmployee.get(record.employeeId) || 0) + 1);
-      }
-      const expectedDays = Math.max(0, ...attendanceByEmployee.values());
-
-      for (const employee of eligible) {
-        const count = attendanceByEmployee.get(employee.id) || 0;
-        if (count === 0) {
-          issues.push({
-            code: 'missing-attendance',
-            severity: 'high',
-            employeeId: employee.id,
-            message: `${employee.fullName} (${employee.employeeId}) has no attendance records for ${run.month}`,
-          });
-        } else if (expectedDays && percent(expectedDays - count, expectedDays) >= 20) {
-          issues.push({
-            code: 'partial-attendance',
-            severity: 'medium',
-            employeeId: employee.id,
-            message: `${employee.fullName} has ${count} of about ${expectedDays} expected attendance days`,
-          });
-        }
-      }
-
-      // 2. Employees in the run with no current salary structure.
-      const structureByEmployee = new Map(structures.map((structure) => [structure.employeeId, structure]));
-      for (const employee of eligible) {
-        if (!structureByEmployee.has(employee.id)) {
-          issues.push({
-            code: 'no-salary-structure',
-            severity: 'high',
-            employeeId: employee.id,
-            message: `${employee.fullName} has no current salary structure`,
-          });
-        }
-      }
-
-      // 3. Duplicate payslips for the same employee in one run.
-      const seen = new Map();
-      for (const payslip of payslips) {
-        const previous = seen.get(payslip.employeeId);
-        if (previous) {
-          issues.push({
-            code: 'duplicate-payslip',
-            severity: 'high',
-            employeeId: payslip.employeeId,
-            message: `Two payslips exist for the same employee in ${run.month} (${previous.id} and ${payslip.id})`,
-          });
-        }
-        seen.set(payslip.employeeId, payslip);
-      }
-
-      // 4. Amount checks on the payslips.
-      for (const payslip of payslips) {
-        const employee = employees.find((item) => item.id === payslip.employeeId);
-        const name = employee ? employee.fullName : payslip.employeeId;
-
-        if (payslip.net <= 0) {
-          issues.push({ code: 'non-positive-net', severity: 'high', employeeId: payslip.employeeId, message: `${name} has a net pay of ${money(payslip.net)}` });
-        }
-        if (payslip.deductionsTotal > payslip.gross * 0.5) {
-          issues.push({
-            code: 'high-deductions',
-            severity: 'medium',
-            employeeId: payslip.employeeId,
-            message: `${name}: deductions are ${percent(payslip.deductionsTotal, payslip.gross)}% of gross`,
-          });
-        }
-        if (payslip.overtimeAmount > payslip.basic * 0.4) {
-          issues.push({
-            code: 'high-overtime',
-            severity: 'medium',
-            employeeId: payslip.employeeId,
-            message: `${name}: overtime of ${money(payslip.overtimeAmount)} is over 40% of basic pay`,
-          });
-        }
-        if (payslip.absentDays >= 5) {
-          issues.push({
-            code: 'high-absence-deduction',
-            severity: 'low',
-            employeeId: payslip.employeeId,
-            message: `${name}: ${payslip.absentDays} absent day(s) deducted (${money(payslip.absenceDeduction)})`,
-          });
-        }
-      }
-
-      // 5. Salary outliers against the designation band and against peers in the same role.
-      const byDesignation = new Map();
-      for (const structure of structures) {
-        const employee = employees.find((item) => item.id === structure.employeeId);
-        if (!employee) continue;
-        const list = byDesignation.get(employee.designationId) || [];
-        list.push({ employee, structure });
-        byDesignation.set(employee.designationId, list);
-      }
-
-      for (const [designationId, list] of byDesignation) {
-        const designation = designations.find((item) => item.id === designationId);
-        if (!designation) continue;
-
-        for (const { employee, structure } of list) {
-          const annual = structure.monthlyGross * 12;
-          if (annual < designation.salaryBand.min * 0.85 || annual > designation.salaryBand.max * 1.15) {
-            issues.push({
-              code: 'outside-band',
-              severity: 'medium',
-              employeeId: employee.id,
-              message: `${employee.fullName}: annual ${money(annual)} sits outside the ${designation.title} band (${money(designation.salaryBand.min)}–${money(designation.salaryBand.max)})`,
-            });
-          }
-        }
-
-        if (list.length >= 4) {
-          const values = list.map((item) => item.structure.monthlyGross);
-          const { mean, stdDev } = stats(values);
-          for (const { employee, structure } of list) {
-            if (stdDev > 0 && Math.abs(structure.monthlyGross - mean) > stdDev * 2.5) {
-              issues.push({
-                code: 'peer-outlier',
-                severity: 'low',
-                employeeId: employee.id,
-                message: `${employee.fullName}: monthly gross ${money(structure.monthlyGross)} is far from the ${designation.title} average of ${money(mean)}`,
-              });
-            }
-          }
-        }
-      }
-
-      const bySeverity = {
-        high: issues.filter((issue) => issue.severity === 'high').length,
-        medium: issues.filter((issue) => issue.severity === 'medium').length,
-        low: issues.filter((issue) => issue.severity === 'low').length,
-      };
-
-      const blocking = bySeverity.high;
+      const counts = `${findings.length} finding(s): ${bySeverity.high} high, ${bySeverity.medium} medium, ${bySeverity.low} low.`;
 
       return {
         output: compose([
-          `Payroll validation — ${run.month} (${run.status}): ${issues.length} issue(s), ${bySeverity.high} high, ${bySeverity.medium} medium, ${bySeverity.low} low.`,
-          `Run totals\n${table([
-            { label: 'Employees', value: run.employeeCount },
-            { label: 'Payslips', value: payslips.length },
-            { label: 'Gross', value: money(run.totalGross) },
-            { label: 'Deductions', value: money(run.totalDeductions) },
-            { label: 'Net', value: money(run.totalNet) },
-            { label: 'Attendance records', value: attendance.length },
-          ])}`,
-          issues.length
-            ? `Issues\n${bullets(issues.slice(0, 40).map((issue) => `[${issue.severity}] ${issue.message}`))}`
-            : 'No issues found in the checks that ran.',
-          issues.length > 40 ? `… and ${issues.length - 40} more.` : null,
-          blocking
-            ? `${blocking} high-severity issue(s) should be resolved or explicitly acknowledged before the run is finalised.`
-            : 'No high-severity issues are blocking finalisation.',
-          'This validates data only. It does not calculate or approve any salary — payroll figures come from the payroll service and are finalised by HR.',
+          `Payroll validation — ${month}: ${result.payslips.length} people checked, ${counts}`,
+          findings.length
+            ? `Findings\n${bullets(findings.slice(0, 40).map((item) => `[${item.severity}] ${item.message}`))}`
+            : 'No findings in the checks that ran.',
+          findings.length > 40 ? `… and ${findings.length - 40} more.` : null,
+          blockingCount
+            ? `${blockingCount} high or medium finding(s) should be resolved or acknowledged before the run is finalised.`
+            : 'Nothing here needs to be acknowledged before finalising.',
+          'This checks the data only. It does not calculate, approve or finalise any pay — payroll figures come from the payroll calculation and are finalised by HR.',
         ]),
         sources: [
-          source('report', run.id, `Payroll run ${run.month}`),
-          source('dataset', 'attendance', `Attendance for ${run.month} (${attendance.length} records)`),
-          source('dataset', 'salaryStructures', `Current salary structures (${structures.length})`),
+          run ? source('report', run.id, `Payroll run ${month}`) : source('dataset', 'payroll', `Payroll calculation for ${month}`),
+          source('dataset', 'attendance', `Attendance for ${month}`),
+          source('dataset', 'salaryStructures', `Salary structures (${structures.filter((item) => item.isCurrent).length} current)`),
+          source('dataset', 'payslips', `Payslips for ${previousMonth(month)}, to compare against`),
         ],
-        confidence: confidenceFrom({ evidence: payslips.length + attendance.length / 10, max: 0.88, base: 0.6 }),
+        confidence: confidenceFrom({ evidence: result.payslips.length / 5, max: 0.85, base: 0.6 }),
         limitation:
-          'Threshold and completeness checks only. It cannot tell a correct unusual payment from a mistake, and it does not recompute the payroll.',
+          'Threshold and completeness checks only. It cannot tell a correct unusual payment from a mistake, bank accounts are compared as they are masked in the records, and it does not recompute the payroll.',
         data: {
-          payrollRunId: run.id,
-          month: run.month,
-          issues,
+          month,
+          findings,
           bySeverity,
-          blockingCount: blocking,
+          blockingCount,
+          checkedCount: result.payslips.length,
+          skippedCount: result.skipped.length,
           finalizeAllowed: false,
-          attendanceCoverage: percent(attendanceByEmployee.size, eligible.length || 1),
-          averageNet: payslips.length ? round(payslips.reduce((sum, item) => sum + item.net, 0) / payslips.length, 0) : 0,
         },
       };
     },

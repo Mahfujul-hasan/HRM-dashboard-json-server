@@ -5,7 +5,7 @@
 
 const assert = require('assert');
 const { calculateRun } = require('./payroll-calc');
-const { planFinalize, lockedAgainst, warningKey } = require('./payroll-finalize');
+const { planFinalize, lockedAgainst, warningKey, aiBlockers } = require('./payroll-finalize');
 const { createPayrollRoutes } = require('./payroll');
 
 let passed = 0;
@@ -359,6 +359,83 @@ check('route: switching the lock off in settings leaves finalized records editab
   call(data, 'POST', `/payroll/runs/${MONTH}/finalize`);
   data.settings = { ...settings, payroll: { ...settings.payroll, lockAfterFinalize: false } };
   assert.ok(call(data, 'PATCH', `/payslips/${data.payslips[0].id}`, { body: { net: 1 } }).passedOn);
+});
+
+/* ------------------------------- AI validation ------------------------------- */
+
+const aiFinding = (over = {}) => ({
+  code: 'pay-swing',
+  severity: 'medium',
+  employeeId: 'emp_1',
+  employeeName: 'Ada',
+  message: 'Ada: net pay is 31% lower than last month',
+  blocking: true,
+  ...over,
+});
+const aiRunOf = (findings, over = {}) => ({
+  id: 'air_1',
+  toolId: 'payroll-validation',
+  status: 'draft',
+  data: { month: MONTH, findings },
+  ...over,
+});
+
+check('ai: its high and medium findings must be acknowledged too, and low ones need not be', () => {
+  const run = aiRunOf([aiFinding(), aiFinding({ code: 'peer-outlier', severity: 'low', blocking: false })]);
+  const error = refusal(() => planFinalize(base({ aiRun: run })));
+  assert.strictEqual(error.status, 409);
+  assert.deepStrictEqual(error.unacknowledged, ['pay-swing:emp_1']);
+
+  const plan = planFinalize(base({ aiRun: run, acknowledged: ['pay-swing:emp_1'] }));
+  assert.deepStrictEqual(plan.acknowledged, ['pay-swing:emp_1']);
+  assert.strictEqual(plan.run.validationWarnings[0].acknowledgedBy, 'u_1');
+  assert.deepStrictEqual(plan.run.aiValidation, { runId: 'air_1', status: 'draft' });
+});
+
+check('ai: a problem the calculation and the AI both raise is one acknowledgement', () => {
+  const result = calc({ structures: [structure('emp_1'), structure('emp_2', { approvedBy: null })] });
+  const run = aiRunOf([aiFinding({ code: 'structure-unapproved', employeeId: 'emp_2' })]);
+  const error = refusal(() => planFinalize(base({ result, aiRun: run })));
+  assert.deepStrictEqual(error.unacknowledged, ['structure-unapproved:emp_2']);
+});
+
+check('ai: a result HR rejected is set aside, but the calculation still stands', () => {
+  const rejected = aiRunOf([aiFinding()], { status: 'rejected' });
+  assert.deepStrictEqual(aiBlockers(rejected, MONTH), []);
+  assert.strictEqual(planFinalize(base({ aiRun: rejected })).payslips.length, 2);
+  const result = calc({ structures: [structure('emp_1'), structure('emp_2', { approvedBy: null })] });
+  assert.strictEqual(refusal(() => planFinalize(base({ result, aiRun: rejected }))).status, 409);
+});
+
+check('ai: a result for another month, or another tool, is refused rather than ignored', () => {
+  assert.strictEqual(refusal(() => planFinalize(base({ aiRun: aiRunOf([], { data: { month: '2026-09', findings: [] } }) }))).status, 400);
+  assert.strictEqual(refusal(() => planFinalize(base({ aiRun: aiRunOf([], { toolId: 'hr-data-query' }) }))).status, 400);
+});
+
+check('ai: no AI result at all is fine, so switching AI off never stops payroll', () => {
+  assert.strictEqual(planFinalize(base()).run.aiValidation, null);
+});
+
+check('route: the stored AI findings are enforced, whatever the browser says about them', () => {
+  const data = freshData();
+  data.aiRuns = [aiRunOf([aiFinding()])];
+
+  const refused = call(data, 'POST', `/payroll/runs/${MONTH}/finalize`, { body: { aiRunId: 'air_1' } });
+  assert.strictEqual(refused.status, 409);
+  assert.deepStrictEqual(refused.json.unacknowledged, ['pay-swing:emp_1']);
+  assert.strictEqual(data.payslips.length, 0);
+
+  const done = call(data, 'POST', `/payroll/runs/${MONTH}/finalize`, { body: { aiRunId: 'air_1', acknowledged: ['pay-swing:emp_1'] } });
+  assert.strictEqual(done.status, 200);
+  assert.strictEqual(data.auditLogs[0].aiRunId, 'air_1');
+  assert.strictEqual(data.payrollRuns[0].aiValidation.runId, 'air_1');
+});
+
+check('route: an AI result that does not exist is refused', () => {
+  const data = freshData();
+  const response = call(data, 'POST', `/payroll/runs/${MONTH}/finalize`, { body: { aiRunId: 'air_nope' } });
+  assert.strictEqual(response.status, 400);
+  assert.strictEqual(data.payslips.length, 0);
 });
 
 console.log(`\n${passed} checks passed`);

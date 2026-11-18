@@ -2,7 +2,7 @@
  * Payroll routes for the mock API.
  *
  *   GET  /payroll/preview?month=YYYY-MM[&employeeId=emp_001]   the month's pay, calculated, nothing written
- *   POST /payroll/runs/:month/finalize   { acknowledged: ["code:employeeId", …] }   finalize and lock the month
+ *   POST /payroll/runs/:month/finalize   { acknowledged: ["code:employeeId", …], aiRunId? }   finalize and lock the month
  *
  * Finalizing recalculates the month, refuses unless every warning is acknowledged and the month is
  * over, then writes the payslips and the run together. A finalized run and its payslips are then
@@ -79,9 +79,16 @@ function createPayrollRoutes(router, options = {}) {
       const now = nowIso();
       const userId = req.auditUser ? req.auditUser.id : null;
 
+      // An AI validation of this month, if HR ran one, adds its high and medium findings to what
+      // must be acknowledged. Only the id is read from the request; the findings are the stored ones.
+      const aiRunId = req.body && req.body.aiRunId;
+      const aiRun = aiRunId ? (db.get('aiRuns').value() || []).find((item) => item.id === aiRunId) || null : null;
+      if (aiRunId && !aiRun) throw Object.assign(new Error('That AI result could not be found.'), { status: 400 });
+
       const plan = planFinalize({
         result,
         run,
+        aiRun,
         acknowledged: req.body && req.body.acknowledged,
         today: today(),
         userId,
@@ -112,7 +119,7 @@ function createPayrollRoutes(router, options = {}) {
             totalNet: plan.run.totalNet,
             employeeCount: plan.run.employeeCount,
           },
-          aiRunId: null,
+          aiRunId: aiRun ? aiRun.id : null,
           details: { payslips: plan.payslips.length, acknowledgedWarnings: plan.acknowledged },
           ip: req.ip,
           userAgent: req.get ? req.get('user-agent') || null : null,

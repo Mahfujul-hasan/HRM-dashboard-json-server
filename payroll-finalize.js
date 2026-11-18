@@ -31,7 +31,22 @@ function blockers(result) {
   return [...result.warnings, ...skipped];
 }
 
-function planFinalize({ result, run, acknowledged = [], today, userId, now, newId }) {
+/**
+ * What an AI validation result adds to what HR must accept. A result HR rejected is set aside —
+ * the calculation's own warnings still stand — and one that is about another month, or is not a
+ * payroll validation at all, is refused rather than quietly ignored.
+ */
+function aiBlockers(aiRun, month) {
+  if (!aiRun) return [];
+  if (aiRun.toolId !== 'payroll-validation' || !aiRun.data || aiRun.data.month !== month) {
+    throw fail(400, `That AI result is not a payroll validation for ${month}.`);
+  }
+  if (aiRun.status === 'rejected') return [];
+  const findings = Array.isArray(aiRun.data.findings) ? aiRun.data.findings : [];
+  return findings.filter((item) => item.blocking === true || item.severity === 'high' || item.severity === 'medium');
+}
+
+function planFinalize({ result, run, acknowledged = [], aiRun = null, today, userId, now, newId }) {
   if (run && run.status === 'finalized') {
     throw fail(409, `Payroll for ${result.month} is already finalized and locked.`);
   }
@@ -41,7 +56,13 @@ function planFinalize({ result, run, acknowledged = [], today, userId, now, newI
   if (!result.payslips.length) throw fail(400, `There is nothing to finalize for ${result.month}.`);
 
   const accepted = new Set(Array.isArray(acknowledged) ? acknowledged : []);
-  const all = blockers(result);
+  const seen = new Set();
+  const all = [...blockers(result), ...aiBlockers(aiRun, result.month)].filter((item) => {
+    const key = warningKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   const open = all.filter((item) => !accepted.has(warningKey(item)));
   if (open.length) {
     throw fail(
@@ -78,6 +99,7 @@ function planFinalize({ result, run, acknowledged = [], today, userId, now, newI
       acknowledgedAt: now,
     })),
     warningsResolved: true,
+    aiValidation: aiRun ? { runId: aiRun.id, status: aiRun.status } : null,
     preparedBy: (run && run.preparedBy) || userId,
     finalizedBy: userId,
     finalizedAt: now,
@@ -103,4 +125,4 @@ function lockedAgainst({ method, collection, body, run, lockAfterFinalize }) {
   return true;
 }
 
-module.exports = { planFinalize, lockedAgainst, warningKey, blockers };
+module.exports = { planFinalize, lockedAgainst, warningKey, blockers, aiBlockers };
