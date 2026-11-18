@@ -61,6 +61,28 @@ const STATUS_ACTIONS = {
   aiRun: { approved: 'ai.approve', rejected: 'ai.reject' },
 };
 
+/**
+ * The action name an entry is stored under. Most are `entity.method`; a status change, an
+ * approved salary structure and a revised one get names HR can filter by.
+ */
+function resolveAction(entity, method, changes) {
+  const statusMap = STATUS_ACTIONS[entity];
+  // Candidates move by `stage`; everything else that has states uses `status`.
+  const state = changes.newValue && (changes.newValue.status || changes.newValue.stage);
+  if (statusMap && method === 'update' && state && statusMap[state]) return statusMap[state];
+
+  if (entity === 'salaryStructure') {
+    const next = changes.newValue || {};
+    // Approval is the update that fills in `approvedBy`.
+    if (method === 'update' && next.approvedBy && !(changes.oldValue && changes.oldValue.approvedBy)) {
+      return 'salary.approve';
+    }
+    // A revision is a new structure that replaces an earlier one; a first structure is a plain create.
+    if (method === 'create' && next.previousStructureId) return 'salary.revise';
+  }
+  return `${entity}.${method}`;
+}
+
 function redact(value) {
   if (!value || typeof value !== 'object') return value;
   const copy = Array.isArray(value) ? [] : {};
@@ -198,13 +220,7 @@ function createAuditMiddleware(router, options = {}) {
       // An update that changed nothing is not worth an entry.
       if (!changes) return;
 
-      let resolvedAction = `${entity}.${action}`;
-      const statusMap = STATUS_ACTIONS[entity];
-      // Candidates move by `stage`; everything else that has states uses `status`.
-      const state = changes.newValue && (changes.newValue.status || changes.newValue.stage);
-      if (statusMap && action === 'update' && state && statusMap[state]) {
-        resolvedAction = statusMap[state];
-      }
+      const resolvedAction = resolveAction(entity, action, changes);
 
       append({
         id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
@@ -228,4 +244,4 @@ function createAuditMiddleware(router, options = {}) {
   };
 }
 
-module.exports = { createAuditMiddleware, TRACKED, diff, labelOf };
+module.exports = { createAuditMiddleware, TRACKED, diff, labelOf, resolveAction };
