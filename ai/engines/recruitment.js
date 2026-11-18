@@ -8,6 +8,8 @@
 
 const { bullets, compose, confidenceFrom, matchSkills, money, percent, round, source } = require('../helpers');
 const { extractCandidateProposals } = require('../candidate-extraction');
+const { suggestSlots } = require('../interview-slots');
+const { addDays: addCalendarDays } = require('../leave-model');
 
 const FIELD_LABELS = {
   fullName: 'Name',
@@ -420,6 +422,97 @@ module.exports = [
           missing,
           niceMatched,
           nextStep: nextAction.replace(/^Suggested next step: /, ''),
+          decisionAllowed: false,
+        },
+      };
+    },
+  },
+
+  {
+    id: 'suggest-interview-slots',
+    module: 'recruitment',
+    label: 'Suggest Interview Slots',
+    purpose: 'Suggests interview times that avoid holidays, interviewer leave and double-booking',
+    input: {
+      candidateId: 'string — optional, to name the candidate',
+      jobId: 'string — optional',
+      interviewerEmployeeIds: 'string[] — the panel; without it only working hours and holidays are checked',
+      durationMinutes: 'number — default 45',
+      from: 'YYYY-MM-DD — default tomorrow',
+      days: 'number — how many days to look across, default 10, at most 30',
+      limit: 'number — how many times to suggest, default 6',
+    },
+    prompt: (input) =>
+      `Suggest interview times${input.candidateId ? ` for candidate ${input.candidateId}` : ''} with ${(input.interviewerEmployeeIds || []).length} interviewer(s)`,
+
+    run({ input, db, settings, now }) {
+      const candidate = input.candidateId ? db.byId('candidates', input.candidateId) : null;
+      const job = db.byId('jobs', input.jobId || (candidate && candidate.jobId));
+
+      const ids = [...new Set(input.interviewerEmployeeIds || [])];
+      const interviewers = ids.map((id) => db.byId('employees', id));
+      const unknown = ids.filter((id, index) => !interviewers[index]);
+      if (unknown.length) throw Object.assign(new Error(`Unknown interviewer: ${unknown.join(', ')}`), { status: 400 });
+
+      const durationMinutes = Math.min(480, Math.max(15, Number(input.durationMinutes) || 45));
+      const days = Math.min(30, Math.max(1, Number(input.days) || 10));
+      const limit = Math.min(20, Math.max(1, Number(input.limit) || 6));
+      const today = now.toISOString().slice(0, 10);
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(input.from || '') && input.from > today ? input.from : addCalendarDays(today, 1);
+
+      const result = suggestSlots({
+        interviewers,
+        durationMinutes,
+        from,
+        days,
+        limit,
+        work: (settings && settings.work) || {},
+        holidays: db.get('holidays'),
+        leave: db.get('leaveRequests'),
+        interviews: db.get('interviews'),
+        fallbackLocationId: job && job.locationId,
+      });
+
+      const pending = interviewers.filter((person) =>
+        db.get('leaveRequests').some((request) => request.status === 'pending' && request.employeeId === person.id && request.endDate >= from),
+      );
+      const names = interviewers.map((person) => person.fullName);
+      const who = names.length ? names.join(', ') : 'no interviewers chosen';
+
+      const lines = result.slots.map((slot) => `${slot.weekday} ${slot.date}, ${slot.time}–${slot.endTime}`);
+      const skippedLines = result.skipped.slice(0, 6).map((item) => `${item.date}: ${item.reason}`);
+
+      return {
+        output: compose([
+          result.slots.length
+            ? `${result.slots.length} suggested time(s) for a ${durationMinutes}-minute interview — ${who}`
+            : `No time found between ${result.window.from} and ${result.window.to} for a ${durationMinutes}-minute interview — ${who}`,
+          lines.length ? bullets(lines) : 'Try a longer window, a shorter interview or a different panel.',
+          skippedLines.length ? `Days left out\n${bullets(skippedLines)}` : null,
+          pending.length ? `Check before booking: ${pending.map((person) => person.fullName).join(', ')} ${pending.length === 1 ? 'has' : 'have'} a leave request still waiting for a decision.` : null,
+          names.length ? null : 'No interviewers were chosen, so only working hours and holidays were checked.',
+          'These are suggestions only. Nothing has been booked and the candidate has not been contacted.',
+        ]),
+        sources: [
+          candidate ? source('dataset', candidate.id, `Candidate: ${candidate.fullName}`) : null,
+          job ? source('dataset', job.id, `Job: ${job.title}`) : null,
+          ...interviewers.map((person) => source('dataset', person.id, `Interviewer: ${person.fullName}`)),
+          source('dataset', 'holidays', 'Holiday calendar'),
+          source('dataset', 'leaveRequests', 'Approved leave'),
+          source('dataset', 'interviews', 'Scheduled interviews'),
+        ].filter(Boolean),
+        confidence: confidenceFrom({ evidence: names.length + (result.skipped.length ? 1 : 0) + 1, max: 0.75 }),
+        limitation:
+          'Based on recorded holidays, approved leave and scheduled interviews. It cannot see personal calendars or meetings kept elsewhere, so confirm with the interviewers before booking.',
+        data: {
+          target: 'interview',
+          candidateId: candidate ? candidate.id : null,
+          interviewerEmployeeIds: ids,
+          durationMinutes,
+          slots: result.slots,
+          skipped: result.skipped,
+          window: result.window,
+          panelChecked: names.length > 0,
           decisionAllowed: false,
         },
       };

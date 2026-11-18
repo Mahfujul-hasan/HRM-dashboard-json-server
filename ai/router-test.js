@@ -58,6 +58,8 @@ const CASES = [
   { message: 'is the attendance data ready for the report?', expect: 'attendance-data-check' },
   { message: `what is the match score for ${candidate.fullName}?`, expect: 'candidate-match-score' },
   { message: `summarise the cv of ${candidate.fullName}`, expect: 'analyze-candidate-cv' },
+  { message: `suggest interview times for ${candidate.fullName}`, expect: 'suggest-interview-slots' },
+  { message: 'when can we interview them next week?', expect: 'suggest-interview-slots' },
   { message: 'write a job description for a Software Engineer', expect: 'generate-job-description' },
   { message: 'what interview questions should i ask?', expect: 'generate-interview-questions' },
   { message: `draft a rejection email for ${candidate.fullName}`, expect: 'draft-hr-email' },

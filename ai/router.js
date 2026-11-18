@@ -146,6 +146,15 @@ const INTENTS = [
     build: (entities) => ({ candidateId: entities.candidateId, jobId: entities.jobId }),
   },
   {
+    toolId: 'suggest-interview-slots',
+    patterns: [/interview (slots?|times?|availability)/i, /(suggest|find|propose).*(slots?|times?).*interview/i, /when can (we|i) (interview|schedule)/i, /schedule.*interview/i, /available.*interview/i],
+    build: (entities) => ({
+      candidateId: entities.candidateId,
+      jobId: entities.jobId,
+      interviewerEmployeeIds: entities.employeeId ? [entities.employeeId] : [],
+    }),
+  },
+  {
     toolId: 'analyze-candidate-cv',
     patterns: [/\bcv\b/i, /\bresume\b/i, /summar(y|ise|ize).*candidate/i, /candidate.*summar/i],
     requires: ['candidateId'],

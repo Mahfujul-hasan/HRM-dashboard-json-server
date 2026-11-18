@@ -90,6 +90,8 @@ const CASES = [
   { toolId: 'generate-interview-questions', input: { jobId: job && job.id, round: 'technical' } },
   { toolId: 'analyze-candidate-cv', input: { candidateId: candidate && candidate.id, cvText: SAMPLE_CV } },
   { toolId: 'candidate-match-score', input: { candidateId: candidate && candidate.id } },
+  { toolId: 'suggest-interview-slots', input: { candidateId: candidate && candidate.id, interviewerEmployeeIds: activeEmployee ? [activeEmployee.id] : [] } },
+  { toolId: 'suggest-interview-slots', input: { durationMinutes: 60 }, note: 'no panel' },
   { toolId: 'draft-hr-email', input: { kind: 'interview-invitation', candidateId: candidate && candidate.id, interviewDate: 'Thursday at 10:00' } },
   { toolId: 'generate-onboarding-plan', input: { employeeId: recentHire && recentHire.id } },
   { toolId: 'attendance-insight', input: { days: 30 } },
