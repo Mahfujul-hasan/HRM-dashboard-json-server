@@ -47,8 +47,11 @@ function skillQuestion(skill) {
   return `Walk me through a piece of work where you used ${skill}. What was hard about it, and what would you do differently now?`;
 }
 
+/** A detail the AI must not make up: HR fills it in before the email can be marked as sent. */
+const PENDING = (what) => `[${what} — HR to confirm]`;
+
 function emailTemplate(kind, context) {
-  const { candidateName, jobTitle, company, interviewDate, reason } = context;
+  const { candidateName, jobTitle, company, interviewDate, reason, startDate, salary } = context;
 
   const templates = {
     'interview-invitation': {
@@ -93,9 +96,15 @@ function emailTemplate(kind, context) {
       body: [
         `Hello ${candidateName},`,
         '',
-        `We are pleased to offer you the position of ${jobTitle} at ${company}. The full terms, including compensation, start date and benefits, are in the attached letter.`,
+        `We are pleased to offer you the position of ${jobTitle} at ${company}.`,
         '',
-        'Please review it and let us know if you have questions. We would be glad to welcome you to the team.',
+        'Offer details',
+        `- Position: ${jobTitle}`,
+        `- Start date: ${startDate || PENDING('start date')}`,
+        `- Annual compensation: ${salary ? money(salary) : PENDING('compensation')}`,
+        '- Benefits, notice and other terms: as set out in the company policies and your employment contract.',
+        '',
+        'Please review this offer and let us know your decision, or any questions, by reply. We would be glad to welcome you to the team.',
         '',
         'Best regards,',
         'HR',
@@ -531,6 +540,8 @@ module.exports = [
       recipientName: 'string (optional)',
       interviewDate: 'string (optional)',
       reason: 'string (optional)',
+      startDate: 'string (optional) — offer: the joining date',
+      offeredSalary: 'number (optional) — offer: annual compensation; left as a placeholder when absent',
     },
     prompt: (input) => `Draft a ${input.kind || 'follow-up'} email`,
 
@@ -547,6 +558,8 @@ module.exports = [
         company: settings.company.name,
         interviewDate: input.interviewDate || null,
         reason: input.reason || null,
+        startDate: input.startDate || null,
+        salary: Number(input.offeredSalary) > 0 ? Number(input.offeredSalary) : null,
       });
 
       const sources = [
@@ -559,12 +572,19 @@ module.exports = [
         output: compose([
           `Subject: ${template.subject}`,
           template.body.join('\n'),
-          'Nothing is sent automatically — review, edit, then send and mark it as sent.',
+          'Nothing is sent automatically — review, edit, then send it yourself and mark it as sent.',
         ]),
         sources: sources.length ? sources : [source('dataset', 'manual', 'Details supplied in the request')],
         confidence: 0.6,
         limitation: 'A template, not legal wording. Check anything contractual — an offer or a rejection — before sending.',
-        data: { kind, subject: template.subject, recipientName },
+        data: {
+          kind,
+          subject: template.subject,
+          recipientName,
+          candidateId: candidate ? candidate.id : null,
+          placeholders: template.body.join('\n').match(/\[[^\]]+ — HR to confirm\]/g) || [],
+          decisionAllowed: false,
+        },
       };
     },
   },

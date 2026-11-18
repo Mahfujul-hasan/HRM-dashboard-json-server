@@ -33,6 +33,7 @@ const COLLECTIONS = [
   "jobs",
   "candidates",
   "interviews",
+  "candidateEmails",
   "onboarding",
   "onboardingTasks",
   "performanceCycles",

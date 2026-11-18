@@ -21,7 +21,8 @@
     "test:cv": "node ai/cv-analysis-test.js",
     "test:match": "node ai/match-score-test.js",
     "test:slots": "node ai/interview-slots-test.js",
-    "test": "node seed/validate.js && node ai/smoke.js && node ai/router-test.js && node ai/extraction-test.js && node ai/data-quality-test.js && node ai/employee-summary-test.js && node ai/document-ai-test.js && node ai/attendance-test.js && node leave-test.js && node ai/leave-ai-test.js && node ai/cv-analysis-test.js && node ai/match-score-test.js && node ai/interview-slots-test.js && node search-test.js"
+    "test:email": "node ai/hr-email-test.js",
+    "test": "node seed/validate.js && node ai/smoke.js && node ai/router-test.js && node ai/extraction-test.js && node ai/data-quality-test.js && node ai/employee-summary-test.js && node ai/document-ai-test.js && node ai/attendance-test.js && node leave-test.js && node ai/leave-ai-test.js && node ai/cv-analysis-test.js && node ai/match-score-test.js && node ai/interview-slots-test.js && node ai/hr-email-test.js && node search-test.js"
   },
   "keywords": [],
   "type": "commonjs",

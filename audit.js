@@ -200,8 +200,10 @@ function createAuditMiddleware(router, options = {}) {
 
       let resolvedAction = `${entity}.${action}`;
       const statusMap = STATUS_ACTIONS[entity];
-      if (statusMap && action === 'update' && changes.newValue && statusMap[changes.newValue.status]) {
-        resolvedAction = statusMap[changes.newValue.status];
+      // Candidates move by `stage`; everything else that has states uses `status`.
+      const state = changes.newValue && (changes.newValue.status || changes.newValue.stage);
+      if (statusMap && action === 'update' && state && statusMap[state]) {
+        resolvedAction = statusMap[state];
       }
 
       append({
