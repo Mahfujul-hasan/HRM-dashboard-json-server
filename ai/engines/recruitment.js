@@ -409,12 +409,17 @@ module.exports = [
         limitation:
           'Keyword overlap on recorded skills, not an assessment of ability. A skill the candidate has but did not list will read as a gap.',
         data: {
+          target: 'candidate',
+          candidateId: candidate.id,
+          jobId: job.id,
           score: total,
           skillScore,
           experienceScore,
           salaryFit,
           matched,
           missing,
+          niceMatched,
+          nextStep: nextAction.replace(/^Suggested next step: /, ''),
           decisionAllowed: false,
         },
       };
