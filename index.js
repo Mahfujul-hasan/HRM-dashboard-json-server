@@ -8,6 +8,7 @@ const { createUploadRoutes } = require("./uploads");
 const { createAiRoutes } = require("./ai");
 const { createSearchMiddleware } = require("./search");
 const { createLeaveRoutes } = require("./leave");
+const { createPayrollRoutes } = require("./payroll");
 
 // DB_FILE env lets you run against a copy (e.g. to try changes without touching db.json).
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, "db.json");
@@ -135,6 +136,8 @@ server.use(createAuditMiddleware(router));
 server.use(createAuthRoutes(router));
 // /leave/requests/:id/decision — approve, reject or cancel: request, balance and attendance together.
 server.use(createLeaveRoutes(router));
+// /payroll/preview — the month's pay, calculated and returned without writing anything.
+server.use(createPayrollRoutes(router));
 // /uploads — multipart upload, listing, download and delete.
 server.use(createUploadRoutes(router));
 // /ai/* — mock AI gateway: tool catalogue, runs, regenerate and review.
