@@ -92,13 +92,19 @@ function payableWindow(employee, start, end) {
   return from <= to ? { from, to } : null;
 }
 
-const warning = (employee, code, severity, message) => ({
+/**
+ * `days` is a count of days, safe to show anywhere. `amounts` holds money: the message never
+ * quotes a salary figure, so a list of warnings can be shown before anyone has asked to see pay,
+ * and the amounts travel apart for the screen that is allowed to show them.
+ */
+const warning = (employee, code, severity, message, extra = {}) => ({
   employeeId: employee.id,
   employeeCode: employee.employeeId,
   employeeName: employee.fullName,
   code,
   severity,
   message,
+  ...extra,
 });
 
 /**
@@ -199,10 +205,13 @@ function calculateEmployee({ employee, structure, month, records, leaveTypes, ho
         'missing-attendance',
         'high',
         `${missing.length} working ${missing.length === 1 ? 'day has' : 'days have'} no attendance record for ${employee.fullName} in ${month}`,
+        { days: missing.length },
       ),
     );
   }
-  if (net < 0) warnings.push(warning(employee, 'negative-net', 'high', `${employee.fullName}'s deductions are more than their pay (net ${net})`));
+  if (net < 0) {
+    warnings.push(warning(employee, 'negative-net', 'high', `${employee.fullName}'s deductions are more than their pay`, { amounts: { net } }));
+  }
   if (!structure.approvedBy) warnings.push(warning(employee, 'structure-unapproved', 'medium', `${employee.fullName}'s salary structure has not been approved`));
   if (structure.effectiveFrom > window.from) {
     warnings.push(
@@ -228,7 +237,8 @@ function calculateEmployee({ employee, structure, month, records, leaveTypes, ho
         employee,
         'tax-differs',
         'low',
-        `Calculated tax for ${employee.fullName} is ${expectedTax}; their salary structure says ${storedTax}`,
+        `Calculated tax for ${employee.fullName} differs from the tax on their salary structure`,
+        { amounts: { calculated: expectedTax, structure: storedTax } },
       ),
     );
   }

@@ -396,6 +396,18 @@ check('warning: working days with no attendance record', () => {
   assert.deepStrictEqual(codes(result), ['missing-attendance']);
   assert.match(result.warnings[0].message, /21 working days have no attendance/);
   assert.strictEqual(result.warnings[0].severity, 'high');
+  assert.strictEqual(result.warnings[0].days, 21);
+});
+
+check('warnings never quote money in their message; amounts travel in their own field', () => {
+  const negative = run({ structures: [structure({ deductions: { tax: 0, retirement: 0, insurance: 12000, other: 0 } })] });
+  const net = negative.warnings.find((item) => item.code === 'negative-net');
+  assert.ok(!/\d{3,}/.test(net.message), net.message);
+  assert.strictEqual(net.amounts.net, negative.payslips[0].net);
+
+  const tax = run({ structures: [structure({ deductions: { tax: 900, retirement: 275, insurance: 120, other: 0 } })] }).warnings.find((item) => item.code === 'tax-differs');
+  assert.ok(!/\d{3,}/.test(tax.message), tax.message);
+  assert.deepStrictEqual(tax.amounts, { calculated: 1820.21, structure: 900 });
 });
 
 check('warning: days that have not happened yet are not missing', () => {
