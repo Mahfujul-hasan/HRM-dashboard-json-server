@@ -210,7 +210,11 @@ function outlierChecks(result, { employees, designations, structures, previous }
 
   // A full month's net, so a part month (a joiner or leaver) is not read as a swing.
   const before = new Map(previous.map((slip) => [slip.employeeId, slip]));
-  const fullMonth = (slip) => (slip.proration > 0 ? slip.net / slip.proration : 0);
+  // Older stored payslips carry no proration; they were written for whole months.
+  const fullMonth = (slip) => {
+    const share = typeof slip.proration === 'number' ? slip.proration : 1;
+    return share > 0 ? slip.net / share : 0;
+  };
   for (const slip of result.payslips) {
     const last = before.get(slip.employeeId);
     if (!last) continue;

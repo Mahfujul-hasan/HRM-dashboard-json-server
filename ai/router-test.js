@@ -52,6 +52,13 @@ const CASES = [
   { message: 'when does the leave year start?', expect: 'ask-hr-policy' },
   { message: 'what is the rule on half day leave?', expect: 'ask-hr-policy' },
   { message: 'validate the payroll before i finalise it', expect: 'payroll-validation' },
+  { message: 'why did payroll go up in october?', expect: 'payroll-variance-explainer' },
+  { message: 'explain the payroll variance against last month', expect: 'payroll-variance-explainer' },
+  { message: 'what changed in payroll since last month', expect: 'payroll-variance-explainer' },
+  { message: 'draft an email telling staff the payslips are ready', expect: 'payroll-communication' },
+  { message: 'write a message about the payroll delay', expect: 'payroll-communication' },
+  { message: `email ${employee.fullName} about their missing attendance before payroll`, expect: 'payroll-communication' },
+  { message: `draft a payslip correction notice for ${employee.fullName}`, expect: 'payroll-communication' },
   { message: 'find attendance anomalies in the last 14 days', expect: 'attendance-insight' },
   { message: 'explain the attendance trend this month', expect: 'attendance-trend-explainer' },
   { message: 'why did attendance drop last month', expect: 'attendance-trend-explainer' },
@@ -152,6 +159,15 @@ if (forward.input.withinDays !== 60) {
 const approval = route({ message: `approve the leave for ${other.fullName}`, db: view, now, context: {}, extra: {} });
 if (approval.toolId !== 'leave-conflict-check') {
   failures.push(`Leave approval question went to ${approval.toolId}, expected leave-conflict-check`);
+}
+
+// The kind of payroll message is read from the words, and a message to everyone names no one.
+const delayNotice = route({ message: 'draft a message about the payroll delay', db: view, now, context: { employeeId: employee.id }, extra: {} });
+if (delayNotice.input.kind !== 'payroll-delay') failures.push(`A delay message was read as ${delayNotice.input.kind}`);
+if (delayNotice.input.employeeId) failures.push('A message to everyone inherited the carried employee');
+const attendanceNotice = route({ message: `email ${employee.fullName} about their missing attendance before payroll`, db: view, now, context: {}, extra: {} });
+if (attendanceNotice.input.kind !== 'attendance-query' || attendanceNotice.input.employeeId !== employee.id) {
+  failures.push(`An attendance message was read as ${JSON.stringify(attendanceNotice.input)}`);
 }
 
 console.log('');

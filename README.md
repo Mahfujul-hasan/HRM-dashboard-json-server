@@ -84,6 +84,17 @@ for HR to edit and send) and `leave-trend-explainer` (this period against the on
 policy questions go to `ask-hr-policy`. None of them approves or rejects anything: that is
 `POST /leave/requests/:id/decision`, called by HR from the dashboard. `npm run test:leave-ai`.
 
+**Payroll AI** (`ai/engines/payroll.js`, rules in `ai/payroll-model.js` and `ai/payroll-variance.js`).
+Three tools, all pure reads, none of which puts an amount in its text or data — a result is stored
+and shown before anyone has asked to see pay: `payroll-validation` (missing attendance, shared bank
+accounts, duplicate payslips, pay outside the band or far from the role or last month, unusual
+deductions; high and medium findings join the run's blockers when finalizing with `aiRunId`),
+`payroll-variance-explainer` (what moved the total against last month — joiners, leavers, pay
+revisions, part months, overtime, absence, deductions — as points of last month's net, plus who
+changed most) and `payroll-communication` (payslips ready, delay, attendance query, bank-details
+request, payslip correction; to one person or everyone, with placeholders left for HR). None of
+them calculates, approves or finalizes pay. `npm run test:payroll`.
+
 Conversations remember the subject, so a follow-up works: "tell me about Stan Marquardt" then
 "what is his skill gap?" runs the skill-gap engine for Stan. Naming someone else replaces the
 subject, and carried context is not passed to tools that were not asked about a person — "are

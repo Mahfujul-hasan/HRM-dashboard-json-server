@@ -255,6 +255,39 @@ const INTENTS = [
     build: (entities) => ({ payrollRunId: entities.payrollRunId, month: entities.month }),
   },
   {
+    toolId: 'payroll-variance-explainer',
+    patterns: [
+      /payroll.{0,40}(variance|variation|differ|change[sd]?|increase[sd]?|decrease[sd]?|higher|lower|rose|fell|moved|\b(up|down)\b)/i,
+      /(variance|variation).{0,30}(payroll|pay run|payslips?)/i,
+      /why.{0,40}(payroll|pay run|payslips?|salary (cost|bill))/i,
+      /(explain|compare).{0,40}(payroll|pay run)/i,
+      /(what|how).{0,20}(changed|moved|differs?).{0,30}(payroll|pay run|payslips?)/i,
+    ],
+    build: (entities) => ({ payrollRunId: entities.payrollRunId, month: entities.month }),
+  },
+  {
+    toolId: 'payroll-communication',
+    patterns: [
+      /(email|mail|message|notice|announcement|letter|note).{0,60}(payslips?|payroll|salary|pay run)/i,
+      /(payslips?|payroll|salary|pay run).{0,60}(email|mail|message|notice|announcement|letter)/i,
+      /\b(draft|write|prepare|compose)\b.{0,40}(payslips?|payroll|salary)/i,
+    ],
+    build: (entities, message) => {
+      const lower = message.toLowerCase();
+      const kind = /delay|late\b|postpone|behind schedule/.test(lower)
+        ? 'payroll-delay'
+        : /attendance/.test(lower)
+          ? 'attendance-query'
+          : /bank|account/.test(lower)
+            ? 'bank-details-request'
+            : /correct|mistake|wrong|error|reissue|re-issue/.test(lower)
+              ? 'payslip-correction'
+              : 'payslip-available';
+      // Fresh entities only, so a message to everyone does not inherit the last person asked about.
+      return { kind, payrollRunId: entities.payrollRunId, month: entities.month, employeeId: entities.employeeId };
+    },
+  },
+  {
     toolId: 'attendance-trend-explainer',
     patterns: [/attendance trends?/i, /explain (the )?attendance (trend|change|pattern)s?/i, /trends?.{0,30}attendance|attendance.{0,30}trends?/i, /explain (the )?(change|trend|difference|drop|rise|dip).{0,40}attendance/i, /why .*(attendance|absen|late)/i, /attendance.*(better|worse|improv|declin|dropp|chang)/i],
     build: (entities) => attendancePeriod(entities),
