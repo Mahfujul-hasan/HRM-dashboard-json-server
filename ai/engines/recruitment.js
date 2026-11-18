@@ -51,7 +51,7 @@ function skillQuestion(skill) {
 const PENDING = (what) => `[${what} — HR to confirm]`;
 
 function emailTemplate(kind, context) {
-  const { candidateName, jobTitle, company, interviewDate, reason, startDate, salary } = context;
+  const { candidateName, jobTitle, company, interviewDate, reason, startDate, salary, orientationDate, orientationNotes, managerName, buddyName } = context;
 
   const templates = {
     'interview-invitation': {
@@ -105,6 +105,25 @@ function emailTemplate(kind, context) {
         '- Benefits, notice and other terms: as set out in the company policies and your employment contract.',
         '',
         'Please review this offer and let us know your decision, or any questions, by reply. We would be glad to welcome you to the team.',
+        '',
+        'Best regards,',
+        'HR',
+      ],
+    },
+    welcome: {
+      subject: `Welcome to ${company}, ${String(candidateName).split(' ')[0]}!`,
+      body: [
+        `Hello ${candidateName},`,
+        '',
+        `We are delighted that you are joining ${company}${jobTitle && jobTitle !== 'the role' ? ` as ${jobTitle}` : ''}. Your first day is ${startDate || PENDING('first day')}.`,
+        '',
+        'Your first day',
+        `- Orientation: ${orientationDate || startDate || PENDING('orientation date')}`,
+        `- Where to go and what to bring: ${orientationNotes || PENDING('where to meet and what to bring')}`,
+        `- Your manager: ${managerName || PENDING('manager')}`,
+        `- Your buddy: ${buddyName || PENDING('buddy')}`,
+        '',
+        'If anything is unclear before then, reply to this email and we will help.',
         '',
         'Best regards,',
         'HR',
@@ -534,7 +553,7 @@ module.exports = [
     label: 'Draft HR Email',
     purpose: 'Drafts offers, invitations, reminders and rejection emails',
     input: {
-      kind: 'string — interview-invitation | follow-up | rejection | offer | leave-approval | leave-rejection',
+      kind: 'string — interview-invitation | follow-up | rejection | offer | welcome | leave-approval | leave-rejection',
       candidateId: 'string (optional)',
       employeeId: 'string (optional)',
       recipientName: 'string (optional)',
@@ -551,15 +570,37 @@ module.exports = [
       const employee = input.employeeId ? db.byId('employees', input.employeeId) : null;
       const job = candidate ? db.byId('jobs', candidate.jobId) : null;
 
+      // A welcome email draws on the new hire's record and onboarding details.
+      const record = kind === 'welcome' && employee ? db.get('onboarding').find((item) => item.employeeId === employee.id) : null;
+      const personName = (id) => {
+        const person = id ? db.byId('employees', id) : null;
+        return person ? person.fullName : null;
+      };
+      const welcome =
+        kind === 'welcome' && employee
+          ? {
+              startDate: (record && record.startDate) || employee.joiningDate,
+              orientationDate: record && record.orientationDate,
+              orientationNotes: record && record.orientationNotes,
+              managerName: personName(employee.reportingManagerId),
+              buddyName: personName(record && record.buddyEmployeeId),
+            }
+          : null;
+      const designation = employee && employee.designationId ? db.byId('designations', employee.designationId) : null;
+
       const recipientName = input.recipientName || (candidate && candidate.fullName) || (employee && employee.fullName) || 'there';
       const template = emailTemplate(kind, {
         candidateName: recipientName,
-        jobTitle: job ? job.title : input.jobTitle || 'the role',
+        jobTitle: job ? job.title : designation ? designation.title : input.jobTitle || 'the role',
         company: settings.company.name,
         interviewDate: input.interviewDate || null,
         reason: input.reason || null,
-        startDate: input.startDate || null,
+        startDate: input.startDate || (welcome ? welcome.startDate : null),
         salary: Number(input.offeredSalary) > 0 ? Number(input.offeredSalary) : null,
+        orientationDate: welcome ? welcome.orientationDate : null,
+        orientationNotes: welcome ? welcome.orientationNotes : null,
+        managerName: welcome ? welcome.managerName : null,
+        buddyName: welcome ? welcome.buddyName : null,
       });
 
       const sources = [

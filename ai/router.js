@@ -172,11 +172,13 @@ const INTENTS = [
   },
   {
     toolId: 'draft-hr-email',
-    patterns: [/draft.*(email|mail|letter|invitation|reply)/i, /write.*(email|mail)/i, /send.*(invitation|rejection|offer)/i, /\boffer letter\b/i],
+    patterns: [/welcome (email|mail|message)/i, /draft.*(email|mail|letter|invitation|reply)/i, /write.*(email|mail)/i, /send.*(invitation|rejection|offer)/i, /\boffer letter\b/i],
     build: (entities, message) => {
       const lower = message.toLowerCase();
-      const kind = /reject/.test(lower)
-        ? 'rejection'
+      const kind = /welcome/.test(lower)
+        ? 'welcome'
+        : /reject/.test(lower)
+          ? 'rejection'
         : /offer/.test(lower)
           ? 'offer'
           : /invit|schedule|interview/.test(lower)
@@ -266,6 +268,17 @@ const INTENTS = [
     toolId: 'attendance-insight',
     patterns: [/attendance (anomal|pattern|insight|issue|problem)/i, /who (is|has been) (coming )?late/i, /absenteeism/i, /overtime (pattern|trend|too much)/i, /unusual.*attendance/i],
     build: (entities) => attendancePeriod(entities),
+  },
+  {
+    toolId: 'onboarding-document-checklist',
+    patterns: [/onboarding documents?/i, /documents? (needed|required|outstanding|missing) .*(new|joiner|hire|onboard)/i, /document checklist/i, /what documents? .*(new|joiner|hire)/i],
+    requires: ['employeeId'],
+    build: (entities) => ({ employeeId: entities.employeeId }),
+  },
+  {
+    toolId: 'onboarding-overdue-followup',
+    patterns: [/overdue.*onboarding/i, /onboarding.*overdue/i, /onboarding (follow.?up|reminders?)/i, /chase.*onboarding/i, /late onboarding/i],
+    build: (entities) => ({ employeeId: entities.employeeId }),
   },
   {
     toolId: 'generate-onboarding-plan',

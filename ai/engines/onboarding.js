@@ -122,4 +122,126 @@ module.exports = [
       };
     },
   },
+
+  {
+    id: 'onboarding-document-checklist',
+    module: 'onboarding',
+    label: 'Onboarding Document Checklist',
+    purpose: 'Lists the documents a new hire has to provide and which are still missing',
+    input: { employeeId: 'string — the new hire (required)' },
+    prompt: (input) => `List the onboarding documents needed for employee ${input.employeeId}`,
+
+    run({ input, db }) {
+      const employee = db.byId('employees', input.employeeId);
+      if (!employee) throw Object.assign(new Error('employeeId is required and must exist'), { status: 400 });
+
+      const type = employee.employmentType;
+      const required = [
+        { category: 'id-proof', label: 'ID proof and address proof' },
+        type === 'contract' || type === 'intern'
+          ? { category: 'contract', label: type === 'intern' ? 'Signed internship agreement' : 'Signed contract' }
+          : { category: 'appointment-letter', label: 'Signed appointment letter' },
+        { category: 'nda', label: 'Signed NDA and policy acknowledgement' },
+        { category: 'tax-form', label: 'Tax form' },
+        { category: 'education-certificate', label: 'Education certificates' },
+      ];
+      // Someone who has worked before is asked for proof of it; an intern may not have.
+      if (type !== 'intern' && Number(employee.experienceYears) >= 1) {
+        required.push({ category: 'experience-letter', label: 'Experience or relieving letter from the last employer' });
+      }
+
+      const held = db.get('documents').filter((document) => document.employeeId === employee.id && !document.archived);
+      const items = required.map((item) => {
+        const found = held.find((document) => document.category === item.category);
+        return { ...item, status: found ? 'received' : 'missing', documentId: found ? found.id : null };
+      });
+      const missing = items.filter((item) => item.status === 'missing');
+
+      return {
+        output: compose([
+          `Document checklist — ${employee.fullName} (${type})`,
+          `Received (${items.length - missing.length} of ${items.length})\n${bullets(items.filter((item) => item.status === 'received').map((item) => item.label)) || '- None yet'}`,
+          missing.length ? `Still needed\n${bullets(missing.map((item) => item.label))}` : 'Nothing is outstanding.',
+          'Based on the documents filed against this employee. A document filed under another category, or not yet uploaded, shows as missing.',
+        ]),
+        sources: [
+          source('employee', employee.id, employee.fullName),
+          source('dataset', 'documents', `Documents filed for ${employee.fullName}`),
+        ],
+        confidence: confidenceFrom({ evidence: items.length + held.length, max: 0.8, base: 0.55 }),
+        limitation: 'A standard list for the type of employment. It does not know country-specific or role-specific requirements, such as a work permit or a licence.',
+        data: { employeeId: employee.id, items, missingCount: missing.length, decisionAllowed: false },
+      };
+    },
+  },
+
+  {
+    id: 'onboarding-overdue-followup',
+    module: 'onboarding',
+    label: 'Onboarding Overdue Follow-up',
+    purpose: 'Finds overdue onboarding tasks and suggests who to chase and how',
+    input: {
+      onboardingId: 'string — one record (optional)',
+      employeeId: 'string — one new hire (optional); with neither, every record in progress',
+    },
+    prompt: (input) =>
+      `Follow up overdue onboarding tasks${input.onboardingId ? ` for record ${input.onboardingId}` : input.employeeId ? ` for employee ${input.employeeId}` : ''}`,
+
+    run({ input, db, now }) {
+      const today = ymd(now);
+      let records = db.get('onboarding').filter((record) => record.status !== 'completed');
+      if (input.onboardingId) records = records.filter((record) => record.id === input.onboardingId);
+      if (input.employeeId) records = records.filter((record) => record.employeeId === input.employeeId);
+
+      const items = [];
+      for (const record of records) {
+        const employee = db.byId('employees', record.employeeId);
+        for (const task of db.get('onboardingTasks').filter((item) => item.onboardingId === record.id)) {
+          if (task.status === 'completed' || task.dueDate >= today) continue;
+          const daysLate = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${task.dueDate}T00:00:00Z`)) / 86400000);
+          const owner = task.ownerEmployeeId ? db.byId('employees', task.ownerEmployeeId) : null;
+          const blocksWork = ['it-setup', 'asset'].includes(task.category) && record.startDate <= today;
+          const action =
+            daysLate > 7
+              ? 'Escalate to their manager and agree a new date.'
+              : daysLate > 3
+                ? 'Ask the owner what is blocking it and for a firm date.'
+                : 'Send a reminder.';
+          items.push({
+            taskId: task.id,
+            onboardingId: record.id,
+            employeeId: record.employeeId,
+            employeeName: employee ? employee.fullName : record.employeeId,
+            title: task.title,
+            owner: owner ? owner.fullName : task.ownerRole,
+            daysLate,
+            action: blocksWork ? `${action} The new hire cannot work properly without it.` : action,
+          });
+        }
+      }
+      items.sort((a, b) => b.daysLate - a.daysLate || a.employeeName.localeCompare(b.employeeName));
+
+      const byOwner = new Map();
+      for (const item of items) byOwner.set(item.owner, [...(byOwner.get(item.owner) || []), item]);
+
+      return {
+        output: compose([
+          items.length
+            ? `${items.length} overdue onboarding task(s) across ${new Set(items.map((item) => item.employeeId)).size} new hire(s)`
+            : 'No onboarding task is overdue.',
+          ...[...byOwner.entries()].map(
+            ([owner, list]) =>
+              `${owner} (${list.length})\n${bullets(list.map((item) => `${item.employeeName}: ${item.title} — ${item.daysLate} day(s) late. ${item.action}`))}`,
+          ),
+          items.length ? 'These are suggestions. Nobody has been contacted and no task has been changed.' : null,
+        ]),
+        sources: records.length
+          ? records.slice(0, 5).map((record) => source('dataset', record.id, `Onboarding record ${record.id}`))
+          : [source('dataset', 'onboarding', 'Onboarding records')],
+        confidence: confidenceFrom({ evidence: records.length + items.length, max: 0.85, base: 0.6 }),
+        limitation: 'Based on the due dates and statuses recorded. A task finished but not marked done will show as overdue.',
+        data: { total: items.length, items, decisionAllowed: false },
+      };
+    },
+  },
 ];
