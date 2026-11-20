@@ -48,6 +48,50 @@ const state = () => ({
     { id: 'dev', title: 'Developer' },
     { id: 'ops', title: 'Operator' },
   ],
+  jobs: [
+    { id: 'j1', title: 'Backend Developer', departmentId: 'eng', designationId: 'dev', employmentType: 'full-time', locationId: 'hq', status: 'open' },
+    { id: 'j2', title: 'Operations Lead', departmentId: 'ops', designationId: 'ops', employmentType: 'contract', locationId: 'hq', status: 'open' },
+  ],
+  candidates: [
+    { id: 'c1', jobId: 'j1', fullName: 'Cand One', stage: 'new', appliedAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' },
+    { id: 'c2', jobId: 'j1', fullName: 'Cand Two', stage: 'screened', appliedAt: '2026-10-05T00:00:00Z', updatedAt: '2026-10-06T00:00:00Z' },
+    { id: 'c3', jobId: 'j1', fullName: 'Cand Three', stage: 'offer-sent', appliedAt: '2026-09-10T00:00:00Z', updatedAt: '2026-10-20T00:00:00Z' },
+    { id: 'c4', jobId: 'j1', fullName: 'Cand Four', stage: 'rejected', appliedAt: '2026-09-12T00:00:00Z', updatedAt: '2026-09-15T00:00:00Z' },
+    { id: 'c5', jobId: 'j1', fullName: 'Cand Five', stage: 'joined', source: 'Referral', convertedEmployeeId: 'e2', appliedAt: '2026-07-31T00:00:00Z', updatedAt: '2026-09-01T00:00:00Z' },
+    { id: 'c6', jobId: 'j2', fullName: 'Cand Six', stage: 'new', appliedAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z' },
+    { id: 'c7', jobId: 'j1', fullName: 'Cand Seven', stage: 'joined', source: 'Job board', convertedEmployeeId: null, appliedAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-21T00:00:00Z' },
+    { id: 'c8', jobId: 'j1', fullName: 'Cand Eight', stage: 'new', appliedAt: '2025-01-01T00:00:00Z', updatedAt: '2025-01-01T00:00:00Z' },
+  ],
+  onboarding: [
+    { id: 'ob1', employeeId: 'e2', startDate: '2026-09-10', status: 'in-progress', completionPercent: 67, taskCount: 15, completedTaskCount: 10, overdueTaskCount: 5, template: 'Standard' },
+    { id: 'ob2', employeeId: 'e3', startDate: '2026-11-02', status: 'completed', completionPercent: 100, taskCount: 10, completedTaskCount: 10, overdueTaskCount: 0, template: 'Standard' },
+    { id: 'ob3', employeeId: 'e1', startDate: '2024-01-01', status: 'completed', completionPercent: 100, taskCount: 8, completedTaskCount: 8, overdueTaskCount: 0, template: 'Standard' },
+  ],
+  trainings: [
+    { id: 't1', title: 'Fire Safety' },
+    { id: 't2', title: 'TypeScript' },
+  ],
+  trainingEnrollments: [
+    { id: 'en1', trainingId: 't1', employeeId: 'e1', status: 'completed', assignedAt: '2026-06-01T00:00:00Z', score: 80, rating: 5 },
+    { id: 'en2', trainingId: 't1', employeeId: 'e2', status: 'completed', assignedAt: '2026-06-02T00:00:00Z', score: 60, rating: 3 },
+    { id: 'en3', trainingId: 't1', employeeId: 'e3', status: 'in-progress', assignedAt: '2026-06-03T00:00:00Z', score: null, rating: null },
+    { id: 'en4', trainingId: 't2', employeeId: 'e1', status: 'dropped', assignedAt: '2026-06-04T00:00:00Z', score: null, rating: null },
+    { id: 'en5', trainingId: 't2', employeeId: 'e2', status: 'completed', assignedAt: '2026-06-05T00:00:00Z', score: 90, rating: 4 },
+    { id: 'en6', trainingId: 't1', employeeId: 'e4', status: 'completed', assignedAt: '2026-05-01T00:00:00Z', score: 100, rating: 5 },
+    { id: 'en7', trainingId: 't1', employeeId: 'e1', status: 'completed', assignedAt: '2024-01-01T00:00:00Z', score: 10, rating: 1 },
+  ],
+  performanceCycles: [
+    { id: 'c1', name: 'Annual 2025', periodEnd: '2025-12-31' },
+    { id: 'c2', name: 'Mid-year 2026', periodEnd: '2026-06-30' },
+  ],
+  performanceReviews: [
+    { id: 'pr_1', cycleId: 'c1', employeeId: 'e1', status: 'completed', rating: 4, ratedAt: '2026-02-10T00:00:00Z' },
+    { id: 'pr_2', cycleId: 'c1', employeeId: 'e2', status: 'completed', rating: 3, ratedAt: '2026-02-11T00:00:00Z' },
+    { id: 'pr_3', cycleId: 'c1', employeeId: 'e3', status: 'completed', rating: 5, ratedAt: '2026-02-12T00:00:00Z' },
+    { id: 'pr_4', cycleId: 'c1', employeeId: 'e4', status: 'completed', rating: 2, ratedAt: '2026-02-12T00:00:00Z' },
+    { id: 'pr_5', cycleId: 'c2', employeeId: 'e1', status: 'pending', rating: null, ratedAt: null },
+    { id: 'pr_6', cycleId: 'c1', employeeId: 'e1', status: 'completed', rating: 1, ratedAt: '2020-02-10T00:00:00Z' },
+  ],
   payrollRuns: [
     { id: 'pr1', month: '2026-09', status: 'finalized', employeeCount: 3, totalGross: 21000, totalDeductions: 3800, totalNet: 17200 },
     { id: 'pr2', month: '2026-10', status: 'finalized', employeeCount: 2, totalGross: 18000, totalDeductions: 3500, totalNet: 14500 },
@@ -439,6 +483,79 @@ check('salary revisions: the summary, chart and a wider period', () => {
 check('pay reports: a filter that matches nobody is empty, not an error', () => {
   assert.deepStrictEqual(run('payroll-summary', { departmentId: 'nowhere' }).rows, []);
   assert.deepStrictEqual(run('salary-revision', { departmentId: 'nowhere' }).rows, []);
+});
+
+/* ---------------------------------- talent --------------------------------- */
+
+check('recruitment funnel: who reached each stage, with the step-by-step conversion', () => {
+  const output = run('recruitment-funnel');
+  // c8 applied in 2025 (outside the six months), c4 was rejected. c1, c2, c3, c5, c6, c7 are live.
+  assert.deepStrictEqual(col(output, 'reached'), [6, 4, 3, 3, 3, 3, 3, 2, 2]);
+  assert.deepStrictEqual(col(output, 'atStage'), [2, 1, 0, 0, 0, 0, 1, 0, 2]);
+  assert.deepStrictEqual(col(output, 'conversion'), [null, 66.7, 75, 100, 100, 100, 100, 66.7, 100]);
+  assert.deepStrictEqual(Object.fromEntries(output.summary.map((item) => [item.label, item.value])), {
+    Applicants: 7,
+    Joined: 2,
+    Rejected: 1,
+    'Applied to joined': '28.6%',
+  });
+});
+
+check('recruitment funnel: filters select the jobs, and the date range the applications', () => {
+  assert.deepStrictEqual(col(run('recruitment-funnel', { departmentId: 'ops' }), 'reached')[0], 1);
+  assert.strictEqual(run('recruitment-funnel', { employmentType: 'contract' }).summary[0].value, 1);
+  assert.strictEqual(run('recruitment-funnel', { from: '2025-01-01', to: '2025-12-31' }).summary[0].value, 1);
+});
+
+check('time to hire: days from application to joining, using the hired employee\'s joining date', () => {
+  const output = run('time-to-hire');
+  assert.deepStrictEqual(output.rows.map((row) => [row.candidate, row.applied, row.joined, row.days]), [
+    ['Cand Seven', '2026-09-01', '2026-09-21', 20], // not linked to an employee: the date last updated
+    ['Cand Five', '2026-07-31', '2026-09-10', 41], // the joining date of e2
+  ]);
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [2, 30.5, 20, 41]);
+  assert.deepStrictEqual(output.chart.data, [{ label: 'Engineering', value: 30.5 }]);
+});
+
+check('onboarding completion: starts in the period, newest first, with what is overdue', () => {
+  const output = run('onboarding-completion');
+  assert.deepStrictEqual(output.rows.map((row) => [row.employee, row.status, row.completion, row.overdue]), [
+    ['Person e3', 'completed', 100, 0],
+    ['Person e2', 'in-progress', 67, 5],
+  ]); // e1's onboarding started in 2024
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [2, '83.5%', 1, 1]);
+  assert.deepStrictEqual(output.chart.data, [
+    { label: 'completed', value: 1 },
+    { label: 'in-progress', value: 1 },
+  ]);
+});
+
+check('training completion: per program, leaving dropped people out of the rate', () => {
+  const output = run('training-completion');
+  assert.deepStrictEqual(output.rows, [
+    { training: 'Fire Safety', enrolled: 4, completed: 3, inProgress: 1, dropped: 0, completionRate: 75, averageScore: 80, averageRating: 4.3 },
+    { training: 'TypeScript', enrolled: 2, completed: 1, inProgress: 0, dropped: 1, completionRate: 100, averageScore: 90, averageRating: 4 },
+  ]); // en7 was assigned in 2024
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [6, 4, '80%', 1]);
+});
+
+check('performance ratings: completed ratings in the period by department, with the spread', () => {
+  const output = run('performance-rating');
+  assert.deepStrictEqual(output.rows.map((row) => [row.department, row.rated, row.averageRating, row.rating2, row.rating4, row.high]), [
+    ['Engineering', 2, 3, 1, 1, 50], // e1 (4) and e4 (2); pr_6 was rated in 2020
+    ['Operations', 1, 5, 0, 0, 100],
+    ['Web', 1, 3, 0, 0, 0],
+  ]);
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [4, 3.5, '50%', 1]);
+  assert.deepStrictEqual(output.chart.data.map((point) => point.value), [0, 1, 1, 1, 1]);
+  assert.ok(output.notes.some((note) => /set by HR/.test(note)));
+});
+
+check('talent reports: a filter that matches nobody is empty, not an error', () => {
+  for (const id of ['time-to-hire', 'onboarding-completion', 'training-completion', 'performance-rating']) {
+    assert.deepStrictEqual(run(id, { departmentId: 'nowhere' }).rows, [], id);
+  }
+  assert.strictEqual(run('recruitment-funnel', { departmentId: 'nowhere' }).summary[0].value, 0);
 });
 
 console.log(`\n${passed} checks passed`);
