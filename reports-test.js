@@ -48,6 +48,26 @@ const state = () => ({
     { id: 'dev', title: 'Developer' },
     { id: 'ops', title: 'Operator' },
   ],
+  payrollRuns: [
+    { id: 'pr1', month: '2026-09', status: 'finalized', employeeCount: 3, totalGross: 21000, totalDeductions: 3800, totalNet: 17200 },
+    { id: 'pr2', month: '2026-10', status: 'finalized', employeeCount: 2, totalGross: 18000, totalDeductions: 3500, totalNet: 14500 },
+    { id: 'pr3', month: '2026-11', status: 'draft', employeeCount: 3, totalGross: 30000, totalDeductions: 6000, totalNet: 24000 },
+  ],
+  payslips: [
+    { id: 'ps1', employeeId: 'e1', month: '2026-09', gross: 10000, deductionsTotal: 2000, net: 8000, overtimeAmount: 100 },
+    { id: 'ps2', employeeId: 'e2', month: '2026-09', gross: 6000, deductionsTotal: 1000, net: 5000, overtimeAmount: 0 },
+    { id: 'ps5', employeeId: 'e4', month: '2026-09', gross: 5000, deductionsTotal: 800, net: 4200, overtimeAmount: 0 },
+    { id: 'ps3', employeeId: 'e1', month: '2026-10', gross: 10000, deductionsTotal: 2000, net: 8000, overtimeAmount: 200 },
+    { id: 'ps4', employeeId: 'e3', month: '2026-10', gross: 8000, deductionsTotal: 1500, net: 6500, overtimeAmount: 0 },
+  ],
+  salaryStructures: [
+    { id: 's1', employeeId: 'e1', effectiveFrom: '2025-01-01', monthlyGross: 8000, previousStructureId: null },
+    { id: 's2', employeeId: 'e1', effectiveFrom: '2026-10-10', monthlyGross: 10000, previousStructureId: 's1', revisionReason: 'Market adjustment' },
+    { id: 's0', employeeId: 'e2', effectiveFrom: '2025-06-01', monthlyGross: 6000, previousStructureId: null },
+    { id: 's3', employeeId: 'e2', effectiveFrom: '2026-05-01', monthlyGross: 6300, previousStructureId: 's0', revisionReason: 'Promotion' },
+    { id: 's4', employeeId: 'e3', effectiveFrom: '2023-01-01', monthlyGross: 4000, previousStructureId: null },
+    { id: 's5', employeeId: 'e3', effectiveFrom: '2024-03-01', monthlyGross: 5000, previousStructureId: 's4', revisionReason: 'Promotion' },
+  ],
   leaveTypes: [
     { id: 'lvt_01', name: 'Annual Leave' },
     { id: 'lvt_02', name: 'Sick Leave' },
@@ -364,6 +384,61 @@ check('time reports: a filter that matches nobody is empty, not an error', () =>
     const output = run(id, { departmentId: 'nowhere' });
     assert.deepStrictEqual(output.rows, [], id);
   }
+});
+
+/* ----------------------------------- pay ----------------------------------- */
+
+check('payroll summary: one row per month with payslips summed, and a draft run shown from its totals', () => {
+  const output = run('payroll-summary');
+  assert.deepStrictEqual(col(output, 'month'), ['2026-09', '2026-10', '2026-11']);
+  assert.deepStrictEqual(col(output, 'employees'), [3, 2, 3]);
+  assert.deepStrictEqual(col(output, 'gross'), [21000, 18000, 30000]);
+  assert.deepStrictEqual(col(output, 'deductions'), [3800, 3500, 6000]);
+  assert.deepStrictEqual(col(output, 'net'), [17200, 14500, 24000]);
+  assert.deepStrictEqual(col(output, 'overtime'), [100, 200, null]);
+  assert.deepStrictEqual(col(output, 'status'), ['finalized', 'finalized', 'draft']);
+});
+
+check('payroll summary: filtering people sums only their payslips and drops a draft it cannot split', () => {
+  const output = run('payroll-summary', { departmentId: 'ops' });
+  assert.deepStrictEqual(output.rows.map((row) => [row.month, row.employees, row.gross, row.net]), [['2026-10', 1, 8000, 6500]]);
+});
+
+check('payroll summary: the summary adds up the rows and the notes call it confidential', () => {
+  const output = run('payroll-summary');
+  assert.deepStrictEqual(Object.fromEntries(output.summary.map((item) => [item.label, item.value])), {
+    Months: 3,
+    'Gross pay': '69,000',
+    Deductions: '13,300',
+    'Net pay': '55,700',
+  });
+  assert.ok(output.notes.some((note) => /Confidential/.test(note)));
+  assert.deepStrictEqual(output.chart.data.map((point) => point.value), [17200, 14500, 24000]);
+});
+
+check('salary revisions: only changes to an earlier structure, in the period, newest first', () => {
+  const output = run('salary-revision');
+  assert.deepStrictEqual(output.rows, [
+    { employee: 'Person e1', department: 'Engineering', effective: '2026-10-10', reason: 'Market adjustment', before: 8000, after: 10000, change: 2000, changePercent: 25 },
+    { employee: 'Person e2', department: 'Web', effective: '2026-05-01', reason: 'Promotion', before: 6000, after: 6300, change: 300, changePercent: 5 },
+  ]); // e3's revision was in 2024; first structures are not revisions
+});
+
+check('salary revisions: the summary, chart and a wider period', () => {
+  const output = run('salary-revision');
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [2, 2, '15%', '2,300']);
+  assert.deepStrictEqual(output.chart.data, [
+    { label: 'Market adjustment', value: 1 },
+    { label: 'Promotion', value: 1 },
+  ]);
+  const wide = run('salary-revision', { from: '2024-01-01', to: '2024-12-31' });
+  assert.deepStrictEqual(wide.rows.map((row) => [row.employee, row.changePercent]), [['Person e3', 25]]);
+  assert.ok(output.notes.some((note) => /Confidential/.test(note)));
+});
+
+check('pay reports: a filter that matches nobody is empty, not an error', () => {
+  assert.deepStrictEqual(run('payroll-summary', { departmentId: 'nowhere' }).rows, []);
+  assert.deepStrictEqual(run('salary-revision', { departmentId: 'nowhere' }).rows, []);
 });
 
 console.log(`\n${passed} checks passed`);
