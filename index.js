@@ -10,6 +10,7 @@ const { createSearchMiddleware } = require("./search");
 const { createLeaveRoutes } = require("./leave");
 const { createPayrollRoutes } = require("./payroll");
 const { createStatsRoutes } = require("./stats");
+const { createReportRoutes } = require("./reports");
 
 // DB_FILE env lets you run against a copy (e.g. to try changes without touching db.json).
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, "db.json");
@@ -145,6 +146,8 @@ server.use(createUploadRoutes(router));
 server.use(createAiRoutes(router));
 // /stats/dashboard — KPIs, charts and upcoming dates, counted from the records with filters.
 server.use(createStatsRoutes(router));
+// /reports/definitions and /reports/:id — the report engine: columns, rows, summary and chart.
+server.use(createReportRoutes(router));
 server.use(router);
 
 server.listen(port, "0.0.0.0", () => {

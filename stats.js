@@ -292,4 +292,4 @@ function createStatsRoutes(router, options = {}) {
   };
 }
 
-module.exports = { buildDashboard, createStatsRoutes, readFilters };
+module.exports = { buildDashboard, createStatsRoutes, readFilters, subtree };
