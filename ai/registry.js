@@ -37,6 +37,7 @@ const ENGINE_FILES = [
   './engines/announcements',
   './engines/surveys',
   './engines/reports',
+  './engines/dashboard',
   './engines/data-quality',
 ];
 

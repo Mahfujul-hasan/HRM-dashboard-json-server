@@ -364,6 +364,17 @@ const INTENTS = [
     build: (entities) => ({ designationId: entities.designationId }),
   },
   {
+    toolId: 'daily-workforce-summary',
+    patterns: [
+      /(daily|today'?s?|morning) (workforce |hr )?(summary|briefing|overview|update)/i,
+      /(workforce|hr) (summary|briefing)/i,
+      /summari[sz]e (today|the day)/i,
+      /what needs (my |hr'?s? )?attention/i,
+      /what'?s (happening|going on) (today|right now)/i,
+    ],
+    build: (entities) => ({ departmentId: entities.departmentId }),
+  },
+  {
     toolId: 'draft-announcement',
     patterns: [/(draft|write|create|compose|prepare|word).*(announcement|notice)/i, /announce (that|the|a|our)/i, /(holiday|policy|event|training) (notice|announcement)/i],
     build: (entities, message) => {

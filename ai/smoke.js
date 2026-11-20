@@ -115,6 +115,8 @@ const CASES = [
   { toolId: 'learning-path', input: { employeeId: activeEmployee && activeEmployee.id } },
   { toolId: 'training-feedback-summary', input: {} },
   { toolId: 'internal-mobility', input: { designationId: activeEmployee && activeEmployee.designationId } },
+  { toolId: 'daily-workforce-summary', input: {} },
+  { toolId: 'daily-workforce-summary', input: { departmentId: activeEmployee && activeEmployee.departmentId }, note: 'one department' },
   { toolId: 'draft-announcement', input: { kind: 'holiday', topic: 'the next public holiday' } },
   { toolId: 'analyze-survey-feedback', input: { surveyId: engagementSurvey && engagementSurvey.id } },
   { toolId: 'analyze-exit-interview', input: { surveyId: exitSurvey && exitSurvey.id, months: 12 } },

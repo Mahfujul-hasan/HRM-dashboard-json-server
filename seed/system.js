@@ -130,6 +130,7 @@ function buildSettings() {
         workforceForecasting: true,
         documentExpiryAssistant: true,
         dataQualityChecker: true,
+        dailyWorkforceSummary: true,
       },
     },
     security: {
