@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const registry = require('./registry');
 const helpers = require('./helpers');
 const { route, routeToTool } = require('./router');
+const retention = require('./retention');
 
 const LIMITATION_DEFAULT =
   'Rule-based mock AI — review the source data before acting on this result.';
@@ -64,11 +65,11 @@ function settingsOf(db) {
 
 /** A tool is runnable when AI is on globally and the feature is not switched off. */
 function toolEnabled(settings, toolId) {
-  if (!settings.ai || settings.ai.enabled === false) return { ok: false, reason: 'AI is disabled in settings' };
+  if (!settings.ai || settings.ai.enabled === false) return { ok: false, reason: 'AI is switched off in Settings → AI' };
   const features = settings.ai.features || {};
   const key = registry.featureKey(toolId);
   if (key in features && features[key] === false) {
-    return { ok: false, reason: `The ${toolId} feature is switched off in AI settings` };
+    return { ok: false, reason: `${toolId} is switched off in Settings → AI` };
   }
   return { ok: true };
 }
@@ -157,17 +158,38 @@ function createAiRoutes(router) {
   }
 
   return (req, res, next) => {
+    // The usage log and chat history are plain collections, not `/ai/` routes, but they are
+    // where expired runs would be seen — so they trigger the retention sweep too.
+    if (/^\/ai(Runs|Conversations)(\/|$)/.test(req.path)) {
+      retention.sweepIfDue(db);
+      return next();
+    }
     if (!req.path.startsWith('/ai/')) return next();
 
+    retention.sweepIfDue(db);
     const settings = settingsOf(db);
+
+    // GET /ai/retention — what a sweep would delete right now, for the settings screen.
+    if (req.method === 'GET' && req.path === '/ai/retention') {
+      return res.jsonp(retention.plan(db, settings));
+    }
+
+    // POST /ai/retention/purge — delete what is past retention now. Attributed and audited.
+    if (req.method === 'POST' && req.path === '/ai/retention/purge') {
+      if (!req.auditUser) return res.status(401).jsonp({ message: 'Sign in before deleting AI data' });
+      const result = retention.sweep(db, settings, { user: req.auditUser });
+      if (typeof req.scheduleDbWrite === 'function') req.scheduleDbWrite();
+      else db.write();
+      return res.jsonp(result);
+    }
 
     // GET /ai/tools
     if (req.method === 'GET' && req.path === '/ai/tools') {
       return res.jsonp(
-        registry.list().map((tool) => ({
-          ...tool,
-          enabled: toolEnabled(settings, tool.id).ok,
-        })),
+        registry.list().map((tool) => {
+          const state = toolEnabled(settings, tool.id);
+          return { ...tool, enabled: state.ok, disabledReason: state.ok ? null : state.reason };
+        }),
       );
     }
 
@@ -198,7 +220,7 @@ function createAiRoutes(router) {
       if (!message) return res.status(400).jsonp({ message: 'message is required' });
 
       if (!settings.ai || settings.ai.enabled === false) {
-        return res.status(403).jsonp({ message: 'AI is disabled in settings' });
+        return res.status(403).jsonp({ message: 'AI is switched off in Settings → AI' });
       }
 
       const now = new Date();
@@ -442,4 +464,4 @@ function createAiRoutes(router) {
   };
 }
 
-module.exports = { createAiRoutes, LIMITATION_DEFAULT };
+module.exports = { createAiRoutes, createDbView, LIMITATION_DEFAULT };
