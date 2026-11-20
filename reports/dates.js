@@ -6,7 +6,6 @@
  * here. Birthdays show the day and month and no year, so no one's age is on the page.
  */
 
-const { subtree } = require('../stats');
 const {
   addDays,
   nameMap,
@@ -302,6 +301,3 @@ const probationCompletion = {
 };
 
 module.exports = [documentExpiry, contractExpiry, birthdaysAnniversaries, probationCompletion];
-
-// `subtree` is not needed here; people filters go through scopePeople.
-void subtree;

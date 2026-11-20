@@ -48,6 +48,17 @@ const state = () => ({
     { id: 'dev', title: 'Developer' },
     { id: 'ops', title: 'Operator' },
   ],
+  documents: [
+    { id: 'd1', employeeId: 'e1', title: 'Contract e1', category: 'contract', expiryDate: '2026-12-10' },
+    { id: 'd2', employeeId: 'e2', title: 'Visa e2', category: 'work-authorization', expiryDate: '2026-11-25' },
+    { id: 'd3', employeeId: 'e3', title: 'Old cert e3', category: 'certification', expiryDate: '2026-10-01' },
+    { id: 'd4', employeeId: 'e1', title: 'Far away', category: 'certification', expiryDate: '2027-06-01' },
+    { id: 'd5', employeeId: 'e1', title: 'Archived', category: 'certification', expiryDate: '2026-11-22', archived: true },
+    { id: 'd6', employeeId: null, title: 'Policy', category: 'policy', expiryDate: '2026-11-30' },
+    { id: 'd7', employeeId: 'e3', title: 'Contract e3', category: 'contract', expiryDate: '2026-12-31' },
+    { id: 'd8', employeeId: 'e4', title: 'Contract e4', category: 'contract', expiryDate: '2026-11-30' },
+    { id: 'd9', employeeId: 'e1', title: 'No expiry', category: 'id-proof', expiryDate: null },
+  ],
   jobs: [
     { id: 'j1', title: 'Backend Developer', departmentId: 'eng', designationId: 'dev', employmentType: 'full-time', locationId: 'hq', status: 'open' },
     { id: 'j2', title: 'Operations Lead', departmentId: 'ops', designationId: 'ops', employmentType: 'contract', locationId: 'hq', status: 'open' },
@@ -556,6 +567,113 @@ check('talent reports: a filter that matches nobody is empty, not an error', () 
     assert.deepStrictEqual(run(id, { departmentId: 'nowhere' }).rows, [], id);
   }
   assert.strictEqual(run('recruitment-funnel', { departmentId: 'nowhere' }).summary[0].value, 0);
+});
+
+/* ------------------------------ dates and documents ------------------------ */
+
+check('document expiry: what lapsed in the last 90 days and what ends in the next 90, soonest first', () => {
+  const output = run('document-expiry');
+  assert.deepStrictEqual(output.rows.map((row) => [row.document, row.expires, row.daysLeft, row.status]), [
+    ['Old cert e3', '2026-10-01', -50, 'Expired'],
+    ['Visa e2', '2026-11-25', 5, 'Expiring soon'],
+    ['Contract e4', '2026-11-30', 10, 'Expiring soon'],
+    ['Policy', '2026-11-30', 10, 'Expiring soon'],
+    ['Contract e1', '2026-12-10', 20, 'Expiring soon'],
+    ['Contract e3', '2026-12-31', 41, 'Upcoming'],
+  ]); // no archived document, none without an expiry, none far away
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [6, 1, 4, 4]);
+  assert.strictEqual(output.rows[1].employee, 'Person e2');
+  assert.strictEqual(output.rows[3].employee, 'Company');
+});
+
+check('document expiry: a person filter keeps their documents and drops the company\'s', () => {
+  const output = run('document-expiry', { departmentId: 'ops' });
+  assert.deepStrictEqual(output.rows.map((row) => row.document), ['Old cert e3', 'Contract e3']);
+});
+
+check('contract expiry: contract documents ending in the next 90 days, soonest first', () => {
+  const output = run('contract-expiry');
+  assert.deepStrictEqual(output.rows.map((row) => [row.employee, row.expires, row.daysLeft]), [
+    ['Person e4', '2026-11-30', 10],
+    ['Person e1', '2026-12-10', 20],
+    ['Person e3', '2026-12-31', 41],
+  ]);
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [3, 2, 'Person e4 (2026-11-30)']);
+  assert.deepStrictEqual(output.chart.data, [
+    { label: '2026-11', value: 1 },
+    { label: '2026-12', value: 2 },
+  ]);
+  assert.deepStrictEqual(run('contract-expiry', { from: '2027-01-01', to: '2027-12-31' }).rows, []);
+});
+
+const birthdayState = () => ({
+  departments: [{ id: 'eng', name: 'Engineering', parentId: null }],
+  employees: [
+    person('a', { dateOfBirth: '1990-11-25', joiningDate: '2020-12-01' }),
+    person('b', { dateOfBirth: '1985-12-10', joiningDate: '2026-11-25' }), // joined this year: no anniversary
+    person('c', { dateOfBirth: '1992-11-20', joiningDate: '2023-11-20' }),
+    person('d', { status: 'resigned', dateOfBirth: '1990-11-22', joiningDate: '2019-11-22' }),
+    person('f', { dateOfBirth: '1990-01-05', joiningDate: '2021-01-05' }),
+  ],
+});
+
+check('birthdays and anniversaries: the next 30 days, in date order, with no age shown', () => {
+  const output = runReport('birthdays-anniversaries', birthdayState(), {}, AS_OF);
+  assert.deepStrictEqual(output.rows.map((row) => [row.date, row.employee, row.occasion, row.years]), [
+    ['2026-11-20', 'Person c', 'Birthday', null],
+    ['2026-11-20', 'Person c', 'Work anniversary', 3],
+    ['2026-11-25', 'Person a', 'Birthday', null],
+    ['2026-12-01', 'Person a', 'Work anniversary', 6],
+    ['2026-12-10', 'Person b', 'Birthday', null],
+  ]); // d has left; b's joining year is this year
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [3, 2]);
+  assert.ok(output.columns.every((column) => column.key !== 'age'));
+});
+
+check('birthdays and anniversaries: a period across New Year finds the next year\'s dates', () => {
+  const output = runReport('birthdays-anniversaries', birthdayState(), { from: '2026-12-20', to: '2027-01-10' }, AS_OF);
+  assert.deepStrictEqual(output.rows.map((row) => [row.date, row.occasion, row.years]), [
+    ['2027-01-05', 'Birthday', null],
+    ['2027-01-05', 'Work anniversary', 6],
+  ]);
+});
+
+const probationState = () => ({
+  departments: [{ id: 'eng', name: 'Engineering', parentId: null }],
+  designations: [{ id: 'dev', title: 'Developer' }],
+  employees: [
+    person('p1', { status: 'probation', joiningDate: '2026-06-05', probationEndDate: '2026-12-05' }),
+    person('p2', { status: 'probation', joiningDate: '2026-05-01', probationEndDate: '2026-11-01' }), // overdue
+    person('p3', { status: 'active', joiningDate: '2026-05-05', probationEndDate: '2026-11-05', confirmationDate: '2026-11-10' }),
+    person('p4', { status: 'probation', probationEndDate: '2027-06-01' }),
+    person('p5', { status: 'active', probationEndDate: '2025-01-01', confirmationDate: '2025-01-02' }),
+  ],
+});
+
+check('probation completion: ends from 30 days ago to 60 days ahead, with the outcome of each', () => {
+  const output = runReport('probation-completion', probationState(), {}, AS_OF);
+  assert.deepStrictEqual(output.rows.map((row) => [row.employee, row.probationEnds, row.daysLeft, row.outcome]), [
+    ['Person p2', '2026-11-01', -19, 'Overdue'],
+    ['Person p3', '2026-11-05', -15, 'Confirmed'],
+    ['Person p1', '2026-12-05', 15, 'On probation'],
+  ]);
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [3, 1, 1, 1]);
+  assert.strictEqual(output.rows[1].confirmed, '2026-11-10');
+});
+
+check('dates reports: a filter that matches nobody is empty, not an error', () => {
+  for (const id of ['document-expiry', 'contract-expiry', 'birthdays-anniversaries', 'probation-completion']) {
+    assert.deepStrictEqual(run(id, { departmentId: 'nowhere' }).rows, [], id);
+  }
+});
+
+check('all 21 reports of the requirements are there, five categories, each with a distinct id', () => {
+  const list = listReports();
+  assert.strictEqual(list.length, 21);
+  assert.strictEqual(new Set(list.map((item) => item.id)).size, 21);
+  const counts = {};
+  for (const item of list) counts[item.category] = (counts[item.category] || 0) + 1;
+  assert.deepStrictEqual(counts, { people: 4, time: 6, pay: 2, talent: 5, dates: 4 });
 });
 
 console.log(`\n${passed} checks passed`);
