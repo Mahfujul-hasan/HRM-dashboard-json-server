@@ -11,6 +11,7 @@ const { createLeaveRoutes } = require("./leave");
 const { createPayrollRoutes } = require("./payroll");
 const { createStatsRoutes } = require("./stats");
 const { createReportRoutes } = require("./reports");
+const { createSystemRoutes } = require("./system");
 
 // DB_FILE env lets you run against a copy (e.g. to try changes without touching db.json).
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, "db.json");
@@ -148,6 +149,8 @@ server.use(createAiRoutes(router));
 server.use(createStatsRoutes(router));
 // /reports/definitions and /reports/:id — the report engine: columns, rows, summary and chart.
 server.use(createReportRoutes(router));
+// /audit/retention and /backups — audit-log retention and backups driven by settings.
+server.use(createSystemRoutes(router));
 server.use(router);
 
 server.listen(port, "0.0.0.0", () => {

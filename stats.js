@@ -21,6 +21,23 @@ const DAY_MS = 86400000;
 const WORKING = new Set(['active', 'probation']);
 const PRESENT = new Set(['present', 'late', 'work-from-home', 'on-duty', 'half-day']);
 const SOON_DAYS = 30;
+
+/**
+ * How far ahead each kind of date is flagged, and which reminders are on, from
+ * `settings.notifications`. A missing or nonsensical value keeps the old 30 days / on, so a
+ * broken settings document changes nothing rather than hiding what needs attention.
+ */
+function noticeOf(settings) {
+  const raw = (settings && settings.notifications) || {};
+  const days = (value) => (Number.isInteger(value) && value >= 1 && value <= 365 ? value : SOON_DAYS);
+  return {
+    documents: days(raw.documentExpiryDays),
+    probation: days(raw.probationEndDays),
+    contracts: days(raw.contractExpiryDays),
+    onboardingOverdue: raw.onboardingOverdue !== false,
+    pendingLeaveReminder: raw.pendingLeaveReminder !== false,
+  };
+}
 const MAX_TREND_DAYS = 92;
 
 const FUNNEL = [
@@ -126,7 +143,7 @@ function buildDashboard(state, rawFilters = {}, asOfInput) {
   const periodTo = filters.to || asOf;
   const trendTo = filters.to || asOf;
   const trendFrom = filters.from || addDays(trendTo, -(SOON_DAYS - 1));
-  const soon = addDays(asOf, SOON_DAYS);
+  const notice = noticeOf(state.settings);
 
   /* ---- people --------------------------------------------------------- */
   const newHires = people.filter((employee) => employee.joiningDate >= periodFrom && employee.joiningDate <= periodTo);
@@ -191,15 +208,15 @@ function buildDashboard(state, rawFilters = {}, asOfInput) {
   /* ---- dates that are coming up --------------------------------------- */
   const probation = working
     .filter((employee) => employee.status === 'probation' && employee.probationEndDate)
-    .filter((employee) => employee.probationEndDate >= asOf && employee.probationEndDate <= soon)
+    .filter((employee) => employee.probationEndDate >= asOf && employee.probationEndDate <= addDays(asOf, notice.probation))
     .sort((a, b) => a.probationEndDate.localeCompare(b.probationEndDate));
 
   const documents = rows(state.documents).filter(
     (document) => !document.archived && document.expiryDate && (!document.employeeId || ids.has(document.employeeId)),
   );
-  const expiring = documents.filter((document) => document.expiryDate >= asOf && document.expiryDate <= soon);
-  const contracts = expiring.filter((document) => document.category === 'contract');
-  const otherExpiring = expiring.filter((document) => document.category !== 'contract');
+  const within = (document, days) => document.expiryDate >= asOf && document.expiryDate <= addDays(asOf, days);
+  const contracts = documents.filter((document) => document.category === 'contract' && within(document, notice.contracts));
+  const otherExpiring = documents.filter((document) => document.category !== 'contract' && within(document, notice.documents));
   const expired = documents.filter((document) => document.expiryDate < asOf);
 
   const nameOf = new Map(rows(state.employees).map((employee) => [employee.id, employee.fullName]));
@@ -246,6 +263,9 @@ function buildDashboard(state, rawFilters = {}, asOfInput) {
     attendanceDate,
     filters,
     period: { from: periodFrom, to: periodTo },
+    /** The look-ahead behind "expiring" and "ending", and which reminders are switched on. */
+    windows: { documents: notice.documents, probation: notice.probation, contracts: notice.contracts },
+    reminders: { onboardingOverdue: notice.onboardingOverdue, pendingLeaveReminder: notice.pendingLeaveReminder },
     kpis: {
       activeEmployees: working.length,
       newHires: newHires.length,
@@ -292,4 +312,4 @@ function createStatsRoutes(router, options = {}) {
   };
 }
 
-module.exports = { buildDashboard, createStatsRoutes, readFilters, subtree };
+module.exports = { buildDashboard, noticeOf, createStatsRoutes, readFilters, subtree };

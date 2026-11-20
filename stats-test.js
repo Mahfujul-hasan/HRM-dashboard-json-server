@@ -311,4 +311,42 @@ check('the route answers GET /stats/dashboard and passes everything else on', ()
   assert.strictEqual(passedOn, true);
 });
 
+/* ------------------------- notification settings -------------------------- */
+
+const withNotifications = (notifications) => buildDashboard({ ...state(), settings: { notifications } }, {}, AS_OF);
+
+check('without settings every look-ahead is 30 days and both reminders are on', () => {
+  const stats = run();
+  assert.deepStrictEqual(stats.windows, { documents: 30, probation: 30, contracts: 30 });
+  assert.deepStrictEqual(stats.reminders, { onboardingOverdue: true, pendingLeaveReminder: true });
+});
+
+check('each kind of date follows its own window from settings', () => {
+  const stats = withNotifications({ documentExpiryDays: 4, probationEndDays: 14, contractExpiryDays: 30 });
+  assert.deepStrictEqual(stats.windows, { documents: 4, probation: 14, contracts: 30 });
+  assert.strictEqual(stats.kpis.probationEnding, 0); // e4 ends in 15 days
+  assert.strictEqual(stats.kpis.contractsExpiring, 1); // d1 in 20 days
+  assert.strictEqual(stats.kpis.documentsExpiring, 0); // the nearest other document is 5 days away
+});
+
+check('a longer window brings more in, and the upcoming lists agree with the counts', () => {
+  const stats = withNotifications({ documentExpiryDays: 60, probationEndDays: 60, contractExpiryDays: 7 });
+  assert.strictEqual(stats.kpis.probationEnding, stats.upcoming.probationEnds.length);
+  assert.strictEqual(stats.kpis.contractsExpiring, 0); // d1 is 20 days away
+  assert.strictEqual(stats.kpis.documentsExpiring, stats.upcoming.documentExpiries.length);
+});
+
+check('nonsense windows fall back to 30 days instead of hiding what is due', () => {
+  const stats = withNotifications({ documentExpiryDays: 0, probationEndDays: -3, contractExpiryDays: 'soon' });
+  assert.deepStrictEqual(stats.windows, { documents: 30, probation: 30, contracts: 30 });
+});
+
+check('a reminder is reported off only when it is explicitly switched off', () => {
+  assert.deepStrictEqual(withNotifications({ onboardingOverdue: false }).reminders, {
+    onboardingOverdue: false,
+    pendingLeaveReminder: true,
+  });
+  assert.strictEqual(withNotifications({ pendingLeaveReminder: false }).reminders.pendingLeaveReminder, false);
+});
+
 console.log(`\n${passed} checks passed`);

@@ -131,7 +131,7 @@ module.exports = [
         candidates,
       };
       const stats = buildDashboard(state, filters, asOf);
-      const { kpis } = stats;
+      const { kpis, windows } = stats;
 
       const scoped = new Set(
         employees
@@ -181,8 +181,8 @@ module.exports = [
           kpis.documentsExpired ? 'high' : expiryCount ? 'medium' : 'ok',
           expiryCount,
           expiryCount
-            ? `${plural(kpis.contractsExpiring, 'contract')} and ${plural(kpis.documentsExpiring, 'other document')} expire in the next 30 days; ${plural(kpis.documentsExpired, 'document has', 'documents have')} already expired.`
-            : 'Nothing expires in the next 30 days and nothing has expired.',
+            ? `${plural(kpis.contractsExpiring, 'contract')} (next ${windows.contracts} days) and ${plural(kpis.documentsExpiring, 'other document')} (next ${windows.documents} days) expire; ${plural(kpis.documentsExpired, 'document has', 'documents have')} already expired.`
+            : 'Nothing is about to expire and nothing has expired.',
         ),
       );
 
@@ -251,7 +251,7 @@ module.exports = [
           'Workforce planning',
           kpis.attritionRate >= 15 ? 'medium' : 'ok',
           kpis.probationEnding,
-          `${plural(kpis.activeEmployees, 'person', 'people')} working, attrition ${kpis.attritionRate}% over the last 12 months, ${plural(kpis.probationEnding, 'probation ends', 'probations end')} in the next 30 days to review, ${plural(kpis.openVacancies, 'vacancy', 'vacancies')} open.` +
+          `${plural(kpis.activeEmployees, 'person', 'people')} working, attrition ${kpis.attritionRate}% over the last 12 months, ${plural(kpis.probationEnding, 'probation ends', 'probations end')} in the next ${windows.probation} days to review, ${plural(kpis.openVacancies, 'vacancy', 'vacancies')} open.` +
             (kpis.attritionRate >= 15 ? ' Attrition is high enough to look at where people are leaving from.' : ''),
         ),
       );
@@ -260,7 +260,7 @@ module.exports = [
       const headline = [
         kpis.onLeaveToday ? `${plural(kpis.onLeaveToday, 'employee is', 'employees are')} on leave today` : null,
         kpis.overdueOnboardingTasks ? `${plural(kpis.overdueOnboardingTasks, 'onboarding task is', 'onboarding tasks are')} overdue` : null,
-        kpis.contractsExpiring ? `${plural(kpis.contractsExpiring, 'contract expires', 'contracts expire')} in the next 30 days` : null,
+        kpis.contractsExpiring ? `${plural(kpis.contractsExpiring, 'contract expires', 'contracts expire')} in the next ${windows.contracts} days` : null,
         payroll && payroll.missingAttendance
           ? `${plural(payroll.missingAttendance, 'payroll record is', 'payroll records are')} missing attendance data`
           : null,
