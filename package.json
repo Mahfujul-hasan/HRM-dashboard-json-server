@@ -23,9 +23,10 @@
     "test:slots": "node ai/interview-slots-test.js",
     "test:email": "node ai/hr-email-test.js",
     "test:onboarding": "node ai/onboarding-ai-test.js",
+    "test:training": "node ai/training-ai-test.js",
     "test:audit": "node audit-test.js",
     "test:payroll": "node payroll-test.js && node payroll-finalize-test.js && node ai/payroll-ai-test.js && node ai/payroll-explain-test.js",
-    "test": "node seed/validate.js && node ai/smoke.js && node ai/router-test.js && node ai/extraction-test.js && node ai/data-quality-test.js && node ai/employee-summary-test.js && node ai/document-ai-test.js && node ai/attendance-test.js && node leave-test.js && node ai/leave-ai-test.js && node ai/cv-analysis-test.js && node ai/match-score-test.js && node ai/interview-slots-test.js && node ai/hr-email-test.js && node ai/onboarding-ai-test.js && node audit-test.js && node payroll-test.js && node payroll-finalize-test.js && node ai/payroll-ai-test.js && node ai/payroll-explain-test.js && node search-test.js"
+    "test": "node seed/validate.js && node ai/smoke.js && node ai/router-test.js && node ai/extraction-test.js && node ai/data-quality-test.js && node ai/employee-summary-test.js && node ai/document-ai-test.js && node ai/attendance-test.js && node leave-test.js && node ai/leave-ai-test.js && node ai/cv-analysis-test.js && node ai/match-score-test.js && node ai/interview-slots-test.js && node ai/hr-email-test.js && node ai/onboarding-ai-test.js && node ai/training-ai-test.js && node audit-test.js && node payroll-test.js && node payroll-finalize-test.js && node ai/payroll-ai-test.js && node ai/payroll-explain-test.js && node search-test.js"
   },
   "keywords": [],
   "type": "commonjs",

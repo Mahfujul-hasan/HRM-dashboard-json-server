@@ -33,6 +33,7 @@ const ENGINE_FILES = [
   './engines/payroll',
   './engines/performance',
   './engines/training',
+  './engines/training-extra',
   './engines/surveys',
   './engines/reports',
   './engines/data-quality',

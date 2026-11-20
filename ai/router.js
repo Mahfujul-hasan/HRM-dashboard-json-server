@@ -76,6 +76,15 @@ function extractEntities(message, db, now, carried = {}) {
     if (job) entities.jobId = job.id;
   }
 
+  // Designation by title, longest first so "Senior Engineer" is not read as "Engineer".
+  if (!entities.designationId) {
+    const designation = db
+      .get('designations')
+      .filter((item) => lower.includes(item.title.toLowerCase()))
+      .sort((a, b) => b.title.length - a.title.length)[0];
+    if (designation) entities.designationId = designation.id;
+  }
+
   // Survey by title or type.
   if (!entities.surveyId) {
     const survey = db
@@ -333,9 +342,26 @@ const INTENTS = [
   },
   {
     toolId: 'training-recommendation',
-    patterns: [/recommend.*training/i, /which (training|course)/i, /training for/i, /learning path/i],
+    patterns: [/recommend.*training/i, /which (training|course)/i, /training for/i],
     requires: ['employeeId'],
     build: (entities) => ({ employeeId: entities.employeeId }),
+  },
+  {
+    toolId: 'learning-path',
+    patterns: [/learning path/i, /development (plan|path)/i, /career path/i, /path (to|towards) /i],
+    requires: ['employeeId'],
+    build: (entities) => ({ employeeId: entities.employeeId, targetDesignationId: entities.designationId }),
+  },
+  {
+    toolId: 'training-feedback-summary',
+    patterns: [/training feedback/i, /feedback (on|for|about) .*(training|course|program)/i, /how (was|did|were) .*(training|course|program)/i, /training (results?|completion|evaluation)/i],
+    build: (entities) => ({ trainingId: entities.trainingId, departmentId: entities.trainingId ? undefined : entities.departmentId }),
+  },
+  {
+    toolId: 'internal-mobility',
+    patterns: [/internal (candidates?|mobility|hires?|moves?)/i, /who (could|can|might) (fill|step into|take over|move into)/i, /succession/i, /promote (from within|internally)/i],
+    requires: ['designationId'],
+    build: (entities) => ({ designationId: entities.designationId }),
   },
   {
     toolId: 'analyze-exit-interview',
