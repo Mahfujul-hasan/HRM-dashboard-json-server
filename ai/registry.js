@@ -34,6 +34,7 @@ const ENGINE_FILES = [
   './engines/performance',
   './engines/training',
   './engines/training-extra',
+  './engines/announcements',
   './engines/surveys',
   './engines/reports',
   './engines/data-quality',

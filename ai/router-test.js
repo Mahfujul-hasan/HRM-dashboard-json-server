@@ -81,6 +81,8 @@ const CASES = [
   { message: `recommend training for ${employee.fullName}`, expect: 'training-recommendation' },
   { message: `build a learning path for ${employee.fullName}`, expect: 'learning-path' },
   { message: 'how did the training go? any feedback on the courses', expect: 'training-feedback-summary' },
+  { message: 'draft an announcement about the office closing early on Friday', expect: 'draft-announcement' },
+  { message: 'write a holiday notice for the team', expect: 'draft-announcement' },
   { message: `who could fill the ${db.designations[0].title} role from inside?`, expect: 'internal-mobility' },
   { message: 'what are people saying in the engagement survey?', expect: 'analyze-survey-feedback' },
   { message: 'why are people leaving?', expect: 'analyze-exit-interview' },

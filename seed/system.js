@@ -125,6 +125,7 @@ function buildSettings() {
         learningPath: true,
         trainingFeedbackSummary: true,
         internalMobility: true,
+        draftAnnouncement: true,
         reportExplainer: true,
         workforceForecasting: true,
         documentExpiryAssistant: true,

@@ -364,6 +364,30 @@ const INTENTS = [
     build: (entities) => ({ designationId: entities.designationId }),
   },
   {
+    toolId: 'draft-announcement',
+    patterns: [/(draft|write|create|compose|prepare|word).*(announcement|notice)/i, /announce (that|the|a|our)/i, /(holiday|policy|event|training) (notice|announcement)/i],
+    build: (entities, message) => {
+      const lower = message.toLowerCase();
+      const kind = /holiday/.test(lower)
+        ? 'holiday'
+        : /polic/.test(lower)
+          ? 'policy'
+          : /training|course/.test(lower)
+            ? 'training'
+            : /event|invit|party|picnic/.test(lower)
+              ? 'event'
+              : /hr notice/.test(lower)
+                ? 'hr-notice'
+                : 'general';
+      const topic = message
+        .replace(/^(please\s+)?(can you\s+)?(draft|write|create|compose|prepare)\s+(me\s+)?(an?\s+|the\s+)?/i, '')
+        .replace(/^(announcement|notice)\s*(about|on|for|regarding|that)?\s*/i, '')
+        .replace(/[?.!]+$/, '')
+        .trim();
+      return { kind, topic: topic || message.trim() };
+    },
+  },
+  {
     toolId: 'analyze-exit-interview',
     patterns: [/exit interview/i, /why are people leaving/i, /exit (reason|analysis|pattern)/i],
     build: (entities) => ({ surveyId: entities.surveyId, months: entities.months || 12 }),
