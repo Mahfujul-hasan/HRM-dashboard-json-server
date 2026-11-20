@@ -9,6 +9,7 @@ const { createAiRoutes } = require("./ai");
 const { createSearchMiddleware } = require("./search");
 const { createLeaveRoutes } = require("./leave");
 const { createPayrollRoutes } = require("./payroll");
+const { createStatsRoutes } = require("./stats");
 
 // DB_FILE env lets you run against a copy (e.g. to try changes without touching db.json).
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, "db.json");
@@ -142,6 +143,8 @@ server.use(createPayrollRoutes(router));
 server.use(createUploadRoutes(router));
 // /ai/* — mock AI gateway: tool catalogue, runs, regenerate and review.
 server.use(createAiRoutes(router));
+// /stats/dashboard — KPIs, charts and upcoming dates, counted from the records with filters.
+server.use(createStatsRoutes(router));
 server.use(router);
 
 server.listen(port, "0.0.0.0", () => {
