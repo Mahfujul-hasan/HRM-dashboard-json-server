@@ -17,7 +17,7 @@
 const crypto = require('crypto');
 const registry = require('./registry');
 const helpers = require('./helpers');
-const { route } = require('./router');
+const { route, routeToTool } = require('./router');
 
 const LIMITATION_DEFAULT =
   'Rule-based mock AI — review the source data before acting on this result.';
@@ -223,13 +223,39 @@ function createAiRoutes(router) {
         db.get('aiConversations').push(conversation).value();
       }
 
-      const routing = route({
-        message,
-        db: view,
-        now,
-        context: conversation.context || {},
-        extra: { text: body.text || '' },
-      });
+      // `toolId` is the person overriding the router: "use a different tool". The tool they name
+      // must exist and be switched on, and what it replaces is kept on the run for the override log.
+      let routing;
+      if (body.toolId) {
+        if (!registry.get(body.toolId)) {
+          return res.status(400).jsonp({ message: `Unknown AI tool: ${body.toolId}` });
+        }
+        const allowed = toolEnabled(settings, body.toolId);
+        if (!allowed.ok) return res.status(403).jsonp({ message: allowed.reason });
+        try {
+          routing = routeToTool({
+            toolId: body.toolId,
+            message,
+            db: view,
+            now,
+            context: conversation.context || {},
+            extra: { text: body.text || '' },
+          });
+        } catch (error) {
+          return res.status(error.status || 400).jsonp({ message: error.message });
+        }
+      } else {
+        routing = route({
+          message,
+          db: view,
+          now,
+          context: conversation.context || {},
+          extra: { text: body.text || '' },
+        });
+      }
+      const override = body.toolId
+        ? { overriddenFrom: body.overrideOf && registry.get(body.overrideOf) ? body.overrideOf : null, chosenBy: 'user' }
+        : {};
 
       // A tool the user switched off should not be reached through the chat either.
       const chosen = toolEnabled(settings, routing.toolId).ok
@@ -246,7 +272,7 @@ function createAiRoutes(router) {
             entityType: body.entityType || null,
             entityId: body.entityId || null,
             conversationId: conversation.id,
-            routing: { toolId: chosen, score: routing.score, reason: routing.reason, alternatives: routing.alternatives },
+            routing: { toolId: chosen, score: routing.score, reason: routing.reason, alternatives: routing.alternatives, ...override },
           },
           user: req.auditUser,
           settings,

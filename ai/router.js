@@ -570,4 +570,45 @@ function route({ message, db, now, context = {}, extra = {} }) {
   };
 }
 
-module.exports = { route, extractEntities, INTENTS };
+/**
+ * The same message sent to a tool the person chose instead of the one the router picked.
+ *
+ * The router's own intent for that tool is used to build its input from the message, so a tool
+ * that needs a subject still needs one: "the leave decision email" with no request named is
+ * refused with what is missing, not run on a guess. A tool with no way to be built from a
+ * message cannot be chosen from the chat.
+ */
+function routeToTool({ toolId, message, db, now, context = {}, extra = {} }) {
+  const fresh = extractEntities(message, db, now, {});
+  const entities = { ...context, ...fresh };
+
+  if (toolId === 'hr-data-query') {
+    return { toolId, input: { question: message }, entities: fresh, score: 0, blocked: [], alternatives: [], reason: 'Chosen by you.' };
+  }
+
+  const intent = INTENTS.find((item) => item.toolId === toolId);
+  if (!intent) {
+    throw Object.assign(new Error(`${toolId} cannot be run from a chat message. Open it where it is used.`), { status: 400 });
+  }
+
+  const missing = [
+    ...(intent.requires || []).filter((key) => !entities[key]),
+    ...(intent.requiresAny && !intent.requiresAny.some((key) => entities[key]) ? [intent.requiresAny.join(' or ')] : []),
+    ...(intent.requiresText && !extra.text ? ['document text'] : []),
+  ];
+  if (missing.length) {
+    throw Object.assign(new Error(`${toolId} needs ${missing.join(', ')}. Name it in your message and try again.`), { status: 400 });
+  }
+
+  return {
+    toolId,
+    input: intent.build(entities, message, extra, db) || {},
+    entities,
+    score: 0,
+    blocked: [],
+    alternatives: [],
+    reason: 'Chosen by you.',
+  };
+}
+
+module.exports = { route, routeToTool, extractEntities, INTENTS };
