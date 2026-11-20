@@ -171,4 +171,74 @@ check('headcount: a department filter includes its teams, and a filter matching 
   assert.strictEqual(none.rows[0].headcount, 0);
 });
 
+check('department-wise: counts working people per top-level department, teams rolled up', () => {
+  const output = run('department-wise');
+  assert.deepStrictEqual(col(output, 'department'), ['Engineering', 'Operations']);
+  assert.deepStrictEqual(col(output, 'headcount'), [2, 1]); // e1 + e2 (Web); e3. e4 left, e5 inactive.
+  assert.deepStrictEqual(col(output, 'share'), [66.7, 33.3]);
+  assert.deepStrictEqual(col(output, 'fullTime'), [2, 0]);
+  assert.deepStrictEqual(col(output, 'contract'), [0, 1]);
+  // e1 has served 34 months, e2 two: 18 months on average, 1.5 years.
+  assert.deepStrictEqual(col(output, 'averageTenure'), [1.5, 0]);
+  assert.strictEqual(output.summary[0].value, 3);
+  assert.strictEqual(output.summary[2].value, 'Engineering (2)');
+});
+
+check('department-wise: filters narrow the people', () => {
+  const output = run('department-wise', { employmentType: 'contract' });
+  assert.deepStrictEqual(col(output, 'department'), ['Operations']);
+});
+
+check('new hires: the last three months by default, newest first, with a count per month', () => {
+  const output = run('new-hires');
+  assert.deepStrictEqual(col(output, 'employee'), ['Person e3', 'Person e2']);
+  assert.deepStrictEqual(col(output, 'joined'), ['2026-11-02', '2026-09-10']);
+  assert.deepStrictEqual(output.chart.data, [
+    { label: '2026-09', value: 1 },
+    { label: '2026-10', value: 0 },
+    { label: '2026-11', value: 1 },
+  ]);
+  assert.strictEqual(output.summary[0].value, 2);
+});
+
+check('new hires: names the department and designation, and obeys the date range', () => {
+  const output = run('new-hires', { from: '2026-11-01', to: '2026-11-30' });
+  assert.deepStrictEqual(output.rows.map((row) => [row.employee, row.department, row.designation, row.employmentType]), [
+    ['Person e3', 'Operations', 'Operator', 'contract'],
+  ]);
+});
+
+check('attrition: lists who left in the period with how long they served and why', () => {
+  const output = run('attrition');
+  assert.strictEqual(output.rows.length, 1);
+  assert.deepStrictEqual(output.rows[0], {
+    employee: 'Person e4',
+    department: 'Engineering',
+    joined: '2024-01-01',
+    left: '2026-10-15',
+    tenure: 33,
+    reason: 'Better offer',
+    status: 'resigned',
+  });
+});
+
+check('attrition: the rate is exits over the average of start and end headcount', () => {
+  const output = run('attrition');
+  // 2 employed on 2025-12-01 (e1, e4), 3 on 2026-11-20 (e1, e2, e3): average 2.5; one exit = 40%.
+  assert.deepStrictEqual(Object.fromEntries(output.summary.map((item) => [item.label, item.value])), {
+    Exits: 1,
+    'Attrition rate': '40%',
+    'Average headcount': 2.5,
+    'Most common reason': 'Better offer (1)',
+  });
+  assert.deepStrictEqual(output.chart.data, [{ label: 'Better offer', value: 1 }]);
+});
+
+check('attrition: a period with no exits is empty, not an error', () => {
+  const output = run('attrition', { from: '2026-01-01', to: '2026-03-31' });
+  assert.deepStrictEqual(output.rows, []);
+  assert.strictEqual(output.summary[0].value, 0);
+  assert.strictEqual(output.summary[3].value, '—');
+});
+
 console.log(`\n${passed} checks passed`);
