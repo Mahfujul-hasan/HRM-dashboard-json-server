@@ -87,6 +87,13 @@ function periodOf(filters, asOf, fallbackMonths = 12) {
   return { from, to };
 }
 
+/** A period of the last `days` days up to `to` (today by default), unless the filters give one. */
+function lastDays(filters, asOf, days = 30) {
+  const to = filters.to || asOf;
+  const from = filters.from || addDays(to, -(days - 1));
+  return { from, to };
+}
+
 /**
  * Whether the person was working here on that day: joined by then, not yet gone, and not an
  * inactive record (those carry no dates, so no month can say when they stopped).
@@ -112,6 +119,7 @@ module.exports = {
   employedOn,
   endOfMonth,
   isDate,
+  lastDays,
   monthOf,
   monthsApart,
   monthsBetween,

@@ -23,7 +23,7 @@ const CATEGORIES = [
   { id: 'dates', label: 'Dates and documents' },
 ];
 
-const FILES = ['./people'];
+const FILES = ['./people', './time'];
 
 const definitions = new Map();
 for (const file of FILES) {

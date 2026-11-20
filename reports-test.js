@@ -48,6 +48,39 @@ const state = () => ({
     { id: 'dev', title: 'Developer' },
     { id: 'ops', title: 'Operator' },
   ],
+  leaveTypes: [
+    { id: 'lvt_01', name: 'Annual Leave' },
+    { id: 'lvt_02', name: 'Sick Leave' },
+  ],
+  leaveBalances: [
+    { id: 'b1', employeeId: 'e1', leaveTypeId: 'lvt_01', year: 2026, entitled: 20, carriedForward: 5, adjustment: 0, used: 3, pending: 1, remaining: 21 },
+    { id: 'b2', employeeId: 'e2', leaveTypeId: 'lvt_01', year: 2026, entitled: 20, carriedForward: 0, adjustment: 0, used: 0, pending: 0, remaining: 20 },
+    { id: 'b3', employeeId: 'e1', leaveTypeId: 'lvt_02', year: 2026, entitled: 10, carriedForward: 0, adjustment: 0, used: 2, pending: 0, remaining: 8 },
+    { id: 'b4', employeeId: 'e4', leaveTypeId: 'lvt_01', year: 2026, entitled: 20, carriedForward: 0, adjustment: 0, used: 9, pending: 0, remaining: 11 },
+    { id: 'b5', employeeId: 'e1', leaveTypeId: 'lvt_01', year: 2025, entitled: 20, carriedForward: 0, adjustment: 0, used: 20, pending: 0, remaining: 0 },
+  ],
+  leaveRequests: [
+    { id: 'r1', employeeId: 'e1', leaveTypeId: 'lvt_01', appliedOn: '2026-11-01', startDate: '2026-11-10', endDate: '2026-11-11', days: 2, status: 'approved', decidedAt: '2026-11-03T00:00:00.000Z' },
+    { id: 'r2', employeeId: 'e2', leaveTypeId: 'lvt_02', appliedOn: '2026-10-10', startDate: '2026-10-12', endDate: '2026-10-12', days: 1, status: 'rejected', decidedAt: '2026-10-10T00:00:00.000Z' },
+    { id: 'r3', employeeId: 'e3', leaveTypeId: 'lvt_01', appliedOn: '2026-11-15', startDate: '2026-12-01', endDate: '2026-12-02', days: 2, status: 'pending', decidedAt: null },
+    { id: 'r4', employeeId: 'e1', leaveTypeId: 'lvt_01', appliedOn: '2026-06-01', startDate: '2026-06-10', endDate: '2026-06-10', days: 1, status: 'approved', decidedAt: '2026-06-02T00:00:00.000Z' },
+    { id: 'r5', employeeId: 'e4', leaveTypeId: 'lvt_01', appliedOn: '2026-09-05', startDate: '2026-09-20', endDate: '2026-09-20', days: 1, status: 'cancelled', decidedAt: null },
+  ],
+  attendance: [
+    { id: 'a1', employeeId: 'e1', date: '2026-11-17', status: 'present', lateMinutes: 0, overtimeMinutes: 0 },
+    { id: 'a2', employeeId: 'e1', date: '2026-11-18', status: 'late', lateMinutes: 15, overtimeMinutes: 0 },
+    { id: 'a3', employeeId: 'e1', date: '2026-11-19', status: 'late', lateMinutes: 25, overtimeMinutes: 0 },
+    { id: 'a4', employeeId: 'e1', date: '2026-11-12', status: 'absent', lateMinutes: 0, overtimeMinutes: 0 },
+    { id: 'a5', employeeId: 'e1', date: '2026-11-10', status: 'leave', lateMinutes: 0, overtimeMinutes: 0 },
+    { id: 'a6', employeeId: 'e1', date: '2026-10-01', status: 'absent', lateMinutes: 0, overtimeMinutes: 0 }, // before the period
+    { id: 'a7', employeeId: 'e2', date: '2026-11-17', status: 'present', lateMinutes: 0, overtimeMinutes: 60 },
+    { id: 'a8', employeeId: 'e2', date: '2026-11-18', status: 'present', lateMinutes: 0, overtimeMinutes: 90 },
+    { id: 'a9', employeeId: 'e2', date: '2026-11-19', status: 'half-day', lateMinutes: 0, overtimeMinutes: 0 },
+    { id: 'a10', employeeId: 'e3', date: '2026-11-17', status: 'absent', lateMinutes: 0, overtimeMinutes: 0 },
+    { id: 'a11', employeeId: 'e3', date: '2026-11-18', status: 'absent', lateMinutes: 0, overtimeMinutes: 0 },
+    { id: 'a12', employeeId: 'e3', date: '2026-11-19', status: 'work-from-home', lateMinutes: 0, overtimeMinutes: 0 },
+    { id: 'a13', employeeId: 'e4', date: '2026-11-17', status: 'present', lateMinutes: 0, overtimeMinutes: 120 }, // has left
+  ],
   employees: [
     person('e1'),
     person('e2', { departmentId: 'eng-web', joiningDate: '2026-09-10' }),
@@ -239,6 +272,98 @@ check('attrition: a period with no exits is empty, not an error', () => {
   assert.deepStrictEqual(output.rows, []);
   assert.strictEqual(output.summary[0].value, 0);
   assert.strictEqual(output.summary[3].value, '—');
+});
+
+/* ------------------------------- time and leave ---------------------------- */
+
+check('attendance: counts the records of working people in the last 30 days, by department', () => {
+  const output = run('attendance');
+  assert.deepStrictEqual(col(output, 'department'), ['Engineering', 'Operations', 'Web']);
+  assert.deepStrictEqual(col(output, 'records'), [5, 3, 3]); // e1 (the 2026-10-01 record is outside), e3, e2
+  assert.deepStrictEqual(col(output, 'present'), [3, 1, 3]); // late, work from home and half days count as present
+  assert.deepStrictEqual(col(output, 'late'), [2, 0, 0]);
+  assert.deepStrictEqual(col(output, 'absent'), [1, 2, 0]);
+  assert.deepStrictEqual(col(output, 'onLeave'), [1, 0, 0]);
+  assert.deepStrictEqual(col(output, 'remote'), [0, 1, 0]);
+  assert.deepStrictEqual(col(output, 'rate'), [60, 33.3, 100]);
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [3, 11, '63.6%', 2]);
+});
+
+check('attendance: a date range replaces the default period', () => {
+  const output = run('attendance', { from: '2026-10-01', to: '2026-10-31' });
+  assert.deepStrictEqual(col(output, 'records'), [1]); // only e1 on 2026-10-01
+});
+
+check('late arrivals: lists only people who were late, with times, share and minutes', () => {
+  const output = run('late-arrivals');
+  assert.deepStrictEqual(output.rows, [
+    { employee: 'Person e1', department: 'Engineering', daysRecorded: 5, timesLate: 2, lateShare: 40, totalMinutes: 40, averageMinutes: 20 },
+  ]);
+  assert.strictEqual(output.summary[3].value, 'Person e1 (2)');
+});
+
+check('absences: counts absent days apart from leave, most first, within the period', () => {
+  const output = run('absences');
+  assert.deepStrictEqual(output.rows.map((row) => [row.employee, row.absentDays, row.leaveDays, row.daysRecorded]), [
+    ['Person e3', 2, 0, 3],
+    ['Person e1', 1, 1, 5],
+  ]);
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [2, 3, '27.3%']);
+  assert.deepStrictEqual(output.chart.data, [
+    { label: 'Operations', value: 2 },
+    { label: 'Engineering', value: 1 },
+  ]);
+});
+
+check('overtime: totals the recorded overtime of people still working', () => {
+  const output = run('overtime');
+  assert.deepStrictEqual(output.rows, [
+    { employee: 'Person e2', department: 'Web', daysWithOvertime: 2, hours: 2.5, averageHoursPerDay: 1.3 },
+  ]); // e4 left, so their 2 hours are not counted
+  assert.strictEqual(output.summary[1].value, 2.5);
+});
+
+check('leave balance: the year of the period, working people only, one row per type', () => {
+  const output = run('leave-balance');
+  assert.deepStrictEqual(output.rows.map((row) => [row.employee, row.leaveType, row.entitled, row.used, row.remaining]), [
+    ['Person e1', 'Annual Leave', 20, 3, 21],
+    ['Person e1', 'Sick Leave', 10, 2, 8],
+    ['Person e2', 'Annual Leave', 20, 0, 20],
+  ]);
+  assert.deepStrictEqual(output.summary.map((item) => item.value), [2026, 2, 5, 49]);
+  const last = run('leave-balance', { to: '2025-12-31' });
+  assert.deepStrictEqual(last.rows.map((row) => [row.employee, row.used]), [['Person e1', 20]]);
+});
+
+check('leave approvals: requests applied for in the period, newest first, with how they were decided', () => {
+  const output = run('leave-approval');
+  assert.deepStrictEqual(output.rows.map((row) => [row.employee, row.status, row.daysToDecide]), [
+    ['Person e3', 'pending', null],
+    ['Person e1', 'approved', 2],
+    ['Person e2', 'rejected', 0],
+    ['Person e4', 'cancelled', null],
+  ]); // r4 was applied for in June, outside the period
+  assert.deepStrictEqual(Object.fromEntries(output.summary.map((item) => [item.label, item.value])), {
+    Requests: 4,
+    Approved: 1,
+    Rejected: 1,
+    Waiting: 1,
+    'Approval rate': '50%',
+    'Average days to decide': 1,
+  });
+  assert.deepStrictEqual(output.chart.data, [
+    { label: 'approved', value: 1 },
+    { label: 'rejected', value: 1 },
+    { label: 'pending', value: 1 },
+    { label: 'cancelled', value: 1 },
+  ]);
+});
+
+check('time reports: a filter that matches nobody is empty, not an error', () => {
+  for (const id of ['attendance', 'late-arrivals', 'absences', 'overtime', 'leave-balance', 'leave-approval']) {
+    const output = run(id, { departmentId: 'nowhere' });
+    assert.deepStrictEqual(output.rows, [], id);
+  }
 });
 
 console.log(`\n${passed} checks passed`);
