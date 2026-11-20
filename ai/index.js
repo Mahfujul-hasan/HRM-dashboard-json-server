@@ -19,6 +19,7 @@ const registry = require('./registry');
 const helpers = require('./helpers');
 const { route, routeToTool } = require('./router');
 const retention = require('./retention');
+const { buildGovernance } = require('./governance');
 
 const LIMITATION_DEFAULT =
   'Rule-based mock AI — review the source data before acting on this result.';
@@ -168,6 +169,13 @@ function createAiRoutes(router) {
 
     retention.sweepIfDue(db);
     const settings = settingsOf(db);
+
+    // GET /ai/governance — decisions per tool and the override log, for the governance page.
+    if (req.method === 'GET' && req.path === '/ai/governance') {
+      const day = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : undefined);
+      const query = req.query || {};
+      return res.jsonp(buildGovernance(db.get('aiRuns').value() || [], { from: day(query.from), to: day(query.to) }));
+    }
 
     // GET /ai/retention — what a sweep would delete right now, for the settings screen.
     if (req.method === 'GET' && req.path === '/ai/retention') {
