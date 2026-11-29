@@ -30,6 +30,7 @@
     "test:reports": "node reports-test.js",
     "test:chat-override": "node ai/chat-override-test.js",
     "test:page-context": "node ai/page-context-test.js",
+    "test:blocks": "node ai/blocks-test.js",
     "test:audit": "node audit-test.js",
     "test:auth": "node auth-test.js",
     "test:system": "node system-test.js",

@@ -158,6 +158,34 @@ function tally(items) {
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([key, count]) => ({ key, count }));
 }
 
+const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+/**
+ * The month a sentence names, as `YYYY-MM`: "2026-10", "October", "last month", "this month".
+ * A month name means its most recent occurrence, so "October" asked in November is this
+ * year's and asked in September is last year's. Null when the sentence names none.
+ */
+function monthFromText(message, now) {
+  const text = String(message);
+  const lower = text.toLowerCase();
+  const iso = text.match(/\b(20\d{2})-(0[1-9]|1[0-2])\b/);
+  if (iso) return iso[0];
+
+  const named = MONTH_NAMES.findIndex((name) => new RegExp(`\\b${name}\\b`).test(lower));
+  if (named >= 0) {
+    const year = now.getUTCFullYear() - (named > now.getUTCMonth() ? 1 : 0);
+    return `${year}-${String(named + 1).padStart(2, '0')}`;
+  }
+  if (/last month/.test(lower)) {
+    const date = new Date(now);
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() - 1);
+    return date.toISOString().slice(0, 7);
+  }
+  if (/this month|current month/.test(lower)) return now.toISOString().slice(0, 7);
+  return null;
+}
+
 /** Mean and standard deviation, for outlier checks. */
 function stats(values) {
   const mean = average(values);
@@ -207,6 +235,7 @@ module.exports = {
   forecast,
   matchSkills,
   money,
+  monthFromText,
   monthKey,
   overlap,
   percent,

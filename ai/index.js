@@ -23,6 +23,7 @@ const { route, routeToTool } = require('./router');
 const retention = require('./retention');
 const { buildGovernance } = require('./governance');
 const { pageEntities, sanitizePage } = require('./page-context');
+const { validateBlocks } = require('./blocks');
 
 const LIMITATION_DEFAULT =
   'Rule-based mock AI — review the source data before acting on this result.';
@@ -103,6 +104,15 @@ function createAiRoutes(router) {
       throw Object.assign(new Error(`Engine ${toolId} returned no source reference`), { status: 500 });
     }
 
+    // Blocks are optional, but a result that has them must have well-formed ones.
+    const blocks = result.blocks === undefined ? null : result.blocks;
+    if (blocks !== null) {
+      const problems = validateBlocks(blocks);
+      if (problems.length) {
+        throw Object.assign(new Error(`Engine ${toolId} returned invalid blocks: ${problems[0]}`), { status: 500 });
+      }
+    }
+
     const logPrompts = !settings.ai || settings.ai.logPrompts !== false;
     const prompt = engine.prompt ? engine.prompt(input || {}) : toolId;
 
@@ -120,6 +130,7 @@ function createAiRoutes(router) {
       confidence: Math.max(0, Math.min(1, Number(result.confidence) || 0.5)),
       limitation: result.limitation ? `${result.limitation} (${LIMITATION_DEFAULT})` : LIMITATION_DEFAULT,
       data: result.data || null,
+      blocks,
       /** Entities the engine resolved, carried into the next turn of a conversation. */
       resolvedContext: result.context || null,
       conversationId: meta.conversationId || null,
@@ -353,6 +364,8 @@ function createAiRoutes(router) {
         confidence: run.confidence,
         limitation: run.limitation,
         status: run.status,
+        // Kept with the message so a thread reopened later shows the same tables and charts.
+        ...(run.blocks ? { blocks: run.blocks } : {}),
         createdAt: new Date().toISOString(),
       };
 
