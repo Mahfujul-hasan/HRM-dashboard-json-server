@@ -27,6 +27,11 @@ const TYPE = /^[a-z]+(\.[a-z][a-z-]*)+$/;
 
 const ANNOUNCEMENT_CATEGORIES = ['general', 'hr-notice', 'policy', 'holiday', 'event', 'training', 'benefits', 'performance', 'payroll', 'facility'];
 const TASK_STATUSES = ['pending', 'in-progress', 'completed'];
+const EMPLOYMENT_TYPES = ['full-time', 'part-time', 'contract', 'intern'];
+const WORK_MODES = ['on-site', 'hybrid', 'remote'];
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE = /^[+\d][\d\s().-]{6,24}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function fail(message) {
   throw Object.assign(new Error(message), { status: 400 });
@@ -64,6 +69,31 @@ const ACTION_TYPES = {
     }),
   },
 
+  /**
+   * The Add employee form, opened with values for some of its fields. It saves nothing: HR steps
+   * through the form and saves it there. Only fields the form already has can be named.
+   */
+  'employee.prefill-form': {
+    risk: 'low',
+    params: (params) => {
+      const clean = {
+        firstName: text(params.firstName, 'firstName', { max: 60 }),
+        lastName: text(params.lastName, 'lastName', { max: 60 }),
+        ...optional(params, 'officialEmail', (v, k) => matching(v, k, EMAIL, 'an email address')),
+        ...optional(params, 'personalEmail', (v, k) => matching(v, k, EMAIL, 'an email address')),
+        ...optional(params, 'phone', (v, k) => matching(v, k, PHONE, 'a phone number')),
+        ...optional(params, 'departmentId', id),
+        ...optional(params, 'teamId', id),
+        ...optional(params, 'designationId', id),
+        ...optional(params, 'locationId', id),
+        ...optional(params, 'employmentType', (v, k) => oneOf(v, k, EMPLOYMENT_TYPES)),
+        ...optional(params, 'workMode', (v, k) => oneOf(v, k, WORK_MODES)),
+        ...optional(params, 'joiningDate', (v, k) => matching(v, k, ISO_DATE, 'a date as YYYY-MM-DD')),
+      };
+      return clean;
+    },
+  },
+
   /** One onboarding task moved to another status. The browser rewrites the record's progress itself. */
   'onboarding.set-task-status': {
     risk: 'low',
@@ -74,6 +104,16 @@ const ACTION_TYPES = {
     }),
   },
 };
+
+/** Keeps a field only if it is there, and checks it the way the form's own field would. */
+function optional(params, key, check) {
+  return params[key] === undefined || params[key] === '' ? {} : { [key]: check(params[key], key) };
+}
+
+function matching(value, name, pattern, what) {
+  if (typeof value !== 'string' || !pattern.test(value.trim())) fail(`${name} must be ${what}`);
+  return value.trim();
+}
 
 /** A proposal an engine returns. Throws on a type that does not exist or params that do not fit. */
 function action(type, { title, summary, params }) {

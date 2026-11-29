@@ -32,6 +32,7 @@ const ENGINE_FILES = [
   './engines/documents',
   './engines/document-ai',
   './engines/employees',
+  './engines/employee-prefill',
   './engines/recruitment',
   './engines/onboarding',
   './engines/attendance',

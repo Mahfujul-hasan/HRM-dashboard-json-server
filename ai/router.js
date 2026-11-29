@@ -312,6 +312,16 @@ const INTENTS = [
     build: (entities) => attendancePeriod(entities),
   },
   {
+    // Opens the Add employee form with what HR said; the form does the saving.
+    toolId: 'prefill-employee-form',
+    patterns: [
+      /\b(add|create|register)\b.{0,25}\b(new )?(employee|joiner|staff member|team member|new hire)\b/i,
+      /\bnew (employee|joiner|hire)\b.{0,40}\b(named|called)\b/i,
+      /\b(hire|onboard)\b.{0,12}\b(new )?(employee|joiner)\b.{0,5}\p{Lu}/iu,
+    ],
+    build: (entities, message) => ({ request: message }),
+  },
+  {
     // Proposes a status change for one task; the person confirms it in the chat.
     toolId: 'onboarding-task-update',
     patterns: [

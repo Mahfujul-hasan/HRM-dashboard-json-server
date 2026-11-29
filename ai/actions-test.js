@@ -201,6 +201,88 @@ function uniqueWords(task) {
     assert.match(result.output, /no onboarding record/i);
   });
 
+  /* ---------------------------- prefill: the employee form ------------------- */
+
+  const department = db.departments.find((item) => item.parentId !== null) || db.departments[0];
+  const designation = db.designations[0];
+  const location = db.locations[0];
+  const existing = db.employees.find((employee) => employee.officialEmail);
+
+  const addRequest = `Add a new employee Jane Doe, jane.doe@acme-test.com, ${department.name}, ${designation.title}, ${location.name}, part-time, joining 2026-12-01, phone 555-123-4567`;
+
+  await check('the prefill proposal names only fields the Add employee form has, checked like the form would', () => {
+    const proposal = A.action('employee.prefill-form', {
+      title: 'Add Jane Doe',
+      params: { firstName: 'Jane', lastName: 'Doe', officialEmail: 'jane@acme-test.com', departmentId: 'dep_01', salary: 99999, status: 'active' },
+    });
+    assert.deepEqual(Object.keys(proposal.params).sort(), ['departmentId', 'firstName', 'lastName', 'officialEmail']);
+    assert.equal(proposal.risk, 'low');
+    throwsStatus(() => A.action('employee.prefill-form', { title: 'x', params: { firstName: 'Jane' } }), 400);
+    throwsStatus(() => A.action('employee.prefill-form', { title: 'x', params: { firstName: 'J', lastName: 'D', officialEmail: 'nope' } }), 400);
+    throwsStatus(() => A.action('employee.prefill-form', { title: 'x', params: { firstName: 'J', lastName: 'D', joiningDate: '01/12/2026' } }), 400);
+    throwsStatus(() => A.action('employee.prefill-form', { title: 'x', params: { firstName: 'J', lastName: 'D', employmentType: 'forever' } }), 400);
+    assert.deepEqual(A.validateActions([proposal]), []);
+  });
+
+  await check('"add a new employee …" routes to the prefill tool', () => {
+    assert.equal(route({ message: addRequest, db: view, now }).toolId, 'prefill-employee-form');
+    assert.equal(route({ message: 'create a new employee named Sam Lee', db: view, now }).toolId, 'prefill-employee-form');
+    assert.notEqual(route({ message: 'how many employees do we have?', db: view, now }).toolId, 'prefill-employee-form');
+    assert.notEqual(route({ message: 'generate an onboarding plan for the new hire', db: view, now }).toolId, 'prefill-employee-form');
+  });
+
+  await check('it fills the form from the sentence, matches names to the data, and changes nothing', () => {
+    const before = JSON.stringify(db.employees);
+    const result = run('prefill-employee-form', { request: addRequest });
+    const [proposal] = result.actions;
+    assert.equal(proposal.type, 'employee.prefill-form');
+    assert.deepEqual(proposal.params, {
+      firstName: 'Jane',
+      lastName: 'Doe',
+      officialEmail: 'jane.doe@acme-test.com',
+      phone: '555-123-4567',
+      departmentId: department.parentId || department.id,
+      ...(department.parentId ? { teamId: department.id } : {}),
+      designationId: designation.id,
+      locationId: location.id,
+      employmentType: 'part-time',
+      joiningDate: '2026-12-01',
+    });
+    assert.match(result.output, /still ask for/i);
+    assert.equal(JSON.stringify(db.employees), before);
+  });
+
+  await check('a public mail domain is a personal address, and what was not said is left out', () => {
+    const [proposal] = run('prefill-employee-form', { request: 'Add a new employee Sam Lee, sam.lee.test@gmail.com' }).actions;
+    assert.deepEqual(proposal.params, { firstName: 'Sam', lastName: 'Lee', personalEmail: 'sam.lee.test@gmail.com' });
+  });
+
+  await check('an ambiguous written date is left for HR, a clear one is kept', () => {
+    const ambiguous = run('prefill-employee-form', { request: 'Add a new employee Sam Lee joining 03/04/2026' }).actions[0].params;
+    assert.equal('joiningDate' in ambiguous, false);
+    const clear = run('prefill-employee-form', { request: 'Add a new employee Sam Lee, starting 1 December 2026' }).actions[0].params;
+    assert.equal(clear.joiningDate, '2026-12-01');
+  });
+
+  await check('it asks for a name rather than guessing one, and proposes nothing', () => {
+    const result = run('prefill-employee-form', { request: 'add a new employee' });
+    assert.equal(result.actions, undefined);
+    assert.match(result.output, /first and last name/i);
+  });
+
+  await check('an email that already belongs to someone stops it, naming them', () => {
+    const result = run('prefill-employee-form', { request: `Add a new employee Jane Doe, ${existing.officialEmail}` });
+    assert.equal(result.actions, undefined);
+    assert.ok(result.output.includes(existing.fullName));
+    assert.equal(result.data.duplicateOf, existing.id);
+  });
+
+  await check('the tool says it prefills a form rather than confirming in the chat', () => {
+    const tool = registry.list().find((item) => item.id === 'prefill-employee-form');
+    assert.deepEqual([tool.kind, tool.risk, tool.ui], ['action', 'low', 'prefill']);
+    assert.deepEqual(tool.inputSchema.required, ['request']);
+  });
+
   /* -------------------------------- the route ------------------------------- */
 
   function gateway() {
