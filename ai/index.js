@@ -3,6 +3,8 @@
  *
  *   GET  /ai/tools                 the catalogue, with each tool's enabled state
  *   POST /ai/run                   { toolId, input, entityType?, entityId? } → a draft AiRun
+ *   POST /ai/chat                  { message, conversationId?, entityType?, entityId?, page? } — the record on
+ *                                  screen (see page-context.js) is the subject of "this employee"
  *   POST /ai/runs/:id/regenerate   re-runs the same tool and input as a new draft
  *   POST /ai/runs/:id/review       { action: approve | reject | edit, editedOutput?, note? }
  *
@@ -20,6 +22,7 @@ const helpers = require('./helpers');
 const { route, routeToTool } = require('./router');
 const retention = require('./retention');
 const { buildGovernance } = require('./governance');
+const { pageEntities, sanitizePage } = require('./page-context');
 
 const LIMITATION_DEFAULT =
   'Rule-based mock AI — review the source data before acting on this result.';
@@ -253,6 +256,11 @@ function createAiRoutes(router) {
         db.get('aiConversations').push(conversation).value();
       }
 
+      // The record on screen counts as the subject of "this employee" / "her balance": it sits
+      // above what the thread carried and below anything the message itself names.
+      const page = sanitizePage(body.entityType, body.entityId);
+      const routingContext = { ...(conversation.context || {}), ...pageEntities(view, page.entityType, page.entityId) };
+
       // `toolId` is the person overriding the router: "use a different tool". The tool they name
       // must exist and be switched on, and what it replaces is kept on the run for the override log.
       let routing;
@@ -268,7 +276,7 @@ function createAiRoutes(router) {
             message,
             db: view,
             now,
-            context: conversation.context || {},
+            context: routingContext,
             extra: { text: body.text || '' },
           });
         } catch (error) {
@@ -279,7 +287,7 @@ function createAiRoutes(router) {
           message,
           db: view,
           now,
-          context: conversation.context || {},
+          context: routingContext,
           extra: { text: body.text || '' },
         });
       }
@@ -299,8 +307,8 @@ function createAiRoutes(router) {
           toolId: chosen,
           input: chosen === routing.toolId ? routing.input : { question: message },
           meta: {
-            entityType: body.entityType || null,
-            entityId: body.entityId || null,
+            entityType: page.entityType,
+            entityId: page.entityId,
             conversationId: conversation.id,
             routing: { toolId: chosen, score: routing.score, reason: routing.reason, alternatives: routing.alternatives, ...override },
           },

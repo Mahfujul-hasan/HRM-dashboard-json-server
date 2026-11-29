@@ -63,7 +63,8 @@ module screens can call one directly in context — "check conflicts" on a leave
 example — but nobody has to pick a category to ask a question.
 
 ```
-POST /ai/chat                  { message, conversationId?, text? } → reply + routing + run
+POST /ai/chat                  { message, conversationId?, text?, entityType?, entityId? } → reply + routing + run
+                               (entityType/entityId = the record on screen; see ai/page-context.js)
 GET  /ai/tools                 the catalogue, with each tool's enabled state
 POST /ai/run                   { toolId, input, entityType?, entityId? } → a draft run
 POST /ai/runs/:id/regenerate   re-runs the same tool and input as a new draft
