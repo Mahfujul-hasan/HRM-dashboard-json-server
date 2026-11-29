@@ -312,6 +312,17 @@ const INTENTS = [
     build: (entities) => attendancePeriod(entities),
   },
   {
+    // Proposes a status change for one task; the person confirms it in the chat.
+    toolId: 'onboarding-task-update',
+    patterns: [
+      /\b(mark|set|tick|check off|flag)\b.{0,80}\b(task|checklist|onboarding)\b/i,
+      /\b(task|checklist item)\b.{0,60}\b(done|completed?|finished)\b/i,
+      /\b(complete|finish)\b.{0,40}\b(onboarding )?task\b/i,
+    ],
+    requires: ['employeeId'],
+    build: (entities, message) => ({ employeeId: entities.employeeId, request: message }),
+  },
+  {
     toolId: 'onboarding-document-checklist',
     patterns: [/onboarding documents?/i, /documents? (needed|required|outstanding|missing) .*(new|joiner|hire|onboard)/i, /document checklist/i, /what documents? .*(new|joiner|hire)/i],
     requires: ['employeeId'],

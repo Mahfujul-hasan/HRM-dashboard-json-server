@@ -6,19 +6,25 @@
  *   {
  *     id, module, label, purpose,
  *     input,                      // description of the expected fields, served by GET /ai/tools
+ *     kind?, risk?, ui?,          // 'read' (default) | 'action'; the riskiest proposal; how it reaches HR
+ *     inputSchema?,               // JSON Schema of the input, for tools that propose changes
  *     prompt(input) -> string,    // what was asked, stored on the run
  *     run({ input, db, settings, now, helpers }) -> {
  *       output,                   // the text HR reviews
  *       sources: [{kind,id,label}],
  *       confidence: 0..1,
  *       limitation?: string,
- *       data?: object             // structured result for the UI
+ *       data?: object,            // structured result for the UI
+ *       blocks?: Block[],         // tables, charts, links (blocks.js)
+ *       actions?: Action[]        // changes a person may confirm (actions.js); never applied here
  *     }
  *   }
  *
  * `run` must be a pure read: engines never write to the database, which is what keeps "AI
  * cannot decide" true at the architecture level rather than by convention.
  */
+
+const { describeTool } = require('./actions');
 
 const ENGINE_FILES = [
   './engines/assistant',
@@ -68,6 +74,7 @@ function list() {
     purpose: engine.purpose,
     input: engine.input || {},
     featureKey: featureKey(engine.id),
+    ...describeTool(engine),
   }));
 }
 

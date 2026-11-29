@@ -1,0 +1,177 @@
+/**
+ * Actions: changes the assistant proposes and a person confirms.
+ *
+ * An engine never writes. When an answer ends in "this could be saved" or "this could be marked
+ * done", the engine returns a proposal: a type, its params, a title, a risk. The browser shows it
+ * as a card with what will change; HR presses Confirm; the browser runs the owning feature's own
+ * hook (the same one the manual page uses), so validation, cache refresh and the audit entry of
+ * the write are that page's. The server then records the outcome on the run.
+ *
+ * A proposal names *what*, never *how*: no URL, no request, no field the page's form would
+ * refuse. Each type below says which params it accepts and how risky it is; the browser checks
+ * them again with its own schema (`src/features/ai-assistant/schemas/action.schema.ts`) and the
+ * handler's, and drops what does not fit. `validateActions` is the same check, run on every
+ * result before it is stored, so a bad engine fails in its own test instead of in front of HR.
+ */
+
+const crypto = require('crypto');
+const { refProblem } = require('./blocks');
+
+const LIMITS = { actions: 5 };
+
+const RISKS = ['low', 'medium', 'high'];
+const STATUSES = ['proposed', 'done', 'dismissed'];
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const TYPE = /^[a-z]+(\.[a-z][a-z-]*)+$/;
+
+const ANNOUNCEMENT_CATEGORIES = ['general', 'hr-notice', 'policy', 'holiday', 'event', 'training', 'benefits', 'performance', 'payroll', 'facility'];
+const TASK_STATUSES = ['pending', 'in-progress', 'completed'];
+
+function fail(message) {
+  throw Object.assign(new Error(message), { status: 400 });
+}
+
+function text(value, name, { min = 1, max }) {
+  if (typeof value !== 'string') fail(`${name} must be text`);
+  const clean = value.trim();
+  if (clean.length < min || clean.length > max) fail(`${name} must be ${min}–${max} characters`);
+  return clean;
+}
+
+function oneOf(value, name, list) {
+  if (!list.includes(value)) fail(`${name} must be one of: ${list.join(', ')}`);
+  return value;
+}
+
+function id(value, name) {
+  if (typeof value !== 'string' || !ID.test(value)) fail(`${name} must be a record id`);
+  return value;
+}
+
+/**
+ * Every action type the assistant may propose. `params` returns the cleaned params or throws; it
+ * is what keeps an engine's proposal and the browser's handler describing the same thing.
+ */
+const ACTION_TYPES = {
+  /** A new announcement, saved as a draft. Nothing is published; AI-written drafts need a reviewer before they can be. */
+  'announcement.save-draft': {
+    risk: 'low',
+    params: (params) => ({
+      title: text(params.title, 'title', { max: 120 }),
+      body: text(params.body, 'body', { max: 5000 }),
+      category: oneOf(params.category, 'category', ANNOUNCEMENT_CATEGORIES),
+    }),
+  },
+
+  /** One onboarding task moved to another status. The browser rewrites the record's progress itself. */
+  'onboarding.set-task-status': {
+    risk: 'low',
+    params: (params) => ({
+      onboardingId: id(params.onboardingId, 'onboardingId'),
+      taskId: id(params.taskId, 'taskId'),
+      status: oneOf(params.status, 'status', TASK_STATUSES),
+    }),
+  },
+};
+
+/** A proposal an engine returns. Throws on a type that does not exist or params that do not fit. */
+function action(type, { title, summary, params }) {
+  const spec = ACTION_TYPES[type];
+  if (!spec) fail(`Unknown action type: ${type}`);
+
+  return {
+    id: `act_${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`,
+    type,
+    title: text(title, 'title', { max: 120 }),
+    ...(summary ? { summary: text(summary, 'summary', { max: 300 }) } : {}),
+    risk: spec.risk,
+    params: spec.params(params || {}),
+    status: 'proposed',
+    result: null,
+    decidedBy: null,
+    decidedAt: null,
+  };
+}
+
+/** What is wrong with a list of actions, or an empty list when it is fine. */
+function validateActions(actions) {
+  const problems = [];
+  if (!Array.isArray(actions)) return ['actions must be an array'];
+  if (actions.length > LIMITS.actions) problems.push(`at most ${LIMITS.actions} actions`);
+
+  const seen = new Set();
+  actions.forEach((item, index) => {
+    const at = `actions[${index}]`;
+    if (!item || typeof item !== 'object') return problems.push(`${at} must be an object`);
+    if (typeof item.id !== 'string' || !ID.test(item.id)) problems.push(`${at}.id is not a valid id`);
+    else if (seen.has(item.id)) problems.push(`${at}.id repeats`);
+    else seen.add(item.id);
+    if (typeof item.type !== 'string' || !TYPE.test(item.type)) problems.push(`${at}.type is not a valid type`);
+    const spec = ACTION_TYPES[item.type];
+    if (!spec) problems.push(`${at}.type is not a known action`);
+    if (typeof item.title !== 'string' || !item.title || item.title.length > 120) problems.push(`${at}.title must be 1–120 characters`);
+    if (!RISKS.includes(item.risk)) problems.push(`${at}.risk is not a risk`);
+    else if (spec && item.risk !== spec.risk) problems.push(`${at}.risk does not match what ${item.type} is`);
+    if (!STATUSES.includes(item.status)) problems.push(`${at}.status is not a status`);
+    if (!item.params || typeof item.params !== 'object' || Array.isArray(item.params)) problems.push(`${at}.params must be an object`);
+    else if (spec) {
+      try {
+        spec.params(item.params);
+      } catch (error) {
+        problems.push(`${at}.params: ${error.message}`);
+      }
+    }
+  });
+  return problems;
+}
+
+/**
+ * Records a person's decision on one proposal and returns the changed list. A proposal is decided
+ * once: a second decision is refused, so a double click cannot make a second draft.
+ */
+function decide(actions, actionId, body, { user, now }) {
+  const index = (actions || []).findIndex((item) => item.id === actionId);
+  if (index < 0) throw Object.assign(new Error('That proposal does not exist'), { status: 404 });
+
+  const current = actions[index];
+  if (current.status !== 'proposed') {
+    throw Object.assign(new Error(`That proposal was already ${current.status}`), { status: 409 });
+  }
+
+  const outcome = body && body.outcome;
+  if (outcome !== 'done' && outcome !== 'dismissed') fail('outcome must be "done" or "dismissed"');
+
+  let result = null;
+  if (outcome === 'done') {
+    const given = (body && body.result) || {};
+    result = { summary: text(given.summary, 'result.summary', { max: 200 }) };
+    if (given.ref !== undefined) {
+      const problem = refProblem(given.ref, 'result.ref');
+      if (problem) fail(problem);
+      result.ref = given.ref;
+    }
+  }
+
+  const next = {
+    ...current,
+    status: outcome,
+    result,
+    decidedBy: user ? user.id : null,
+    decidedAt: now.toISOString(),
+  };
+  return { actions: actions.map((item, at) => (at === index ? next : item)), decided: next, previous: current };
+}
+
+/** What `/ai/tools` says about a tool, from the engine's own declaration. */
+function describeTool(engine) {
+  const kind = engine.kind || 'read';
+  return {
+    kind,
+    risk: engine.risk || 'none',
+    ui: engine.ui || (kind === 'action' ? 'confirm' : 'answer'),
+    ...(engine.inputSchema ? { inputSchema: engine.inputSchema } : {}),
+  };
+}
+
+module.exports = { ACTION_TYPES, LIMITS, RISKS, STATUSES, action, decide, describeTool, validateActions };

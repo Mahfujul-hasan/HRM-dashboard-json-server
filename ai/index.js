@@ -7,6 +7,8 @@
  *                                  screen (see page-context.js) is the subject of "this employee"
  *   POST /ai/runs/:id/regenerate   re-runs the same tool and input as a new draft
  *   POST /ai/runs/:id/review       { action: approve | reject | edit, editedOutput?, note? }
+ *   POST /ai/runs/:id/actions/:actionId   { outcome: done | dismissed, result? } — a person's decision on a
+ *                                  proposed change (see actions.js). The server never makes the change.
  *
  * Every run is stored in `aiRuns` with status `draft` and must be reviewed by a person before
  * it counts for anything. Generation, approval, rejection and edits are written to the audit
@@ -24,6 +26,7 @@ const retention = require('./retention');
 const { buildGovernance } = require('./governance');
 const { pageEntities, sanitizePage } = require('./page-context');
 const { validateBlocks } = require('./blocks');
+const { decide, describeTool, validateActions } = require('./actions');
 
 const LIMITATION_DEFAULT =
   'Rule-based mock AI — review the source data before acting on this result.';
@@ -113,6 +116,16 @@ function createAiRoutes(router) {
       }
     }
 
+    // Proposed changes are optional too, and held to the same standard: a bad proposal is a bug in
+    // the engine, found here and not by HR pressing Confirm on something that cannot run.
+    const actions = result.actions === undefined ? null : result.actions;
+    if (actions !== null) {
+      const problems = validateActions(actions);
+      if (problems.length) {
+        throw Object.assign(new Error(`Engine ${toolId} returned invalid actions: ${problems[0]}`), { status: 500 });
+      }
+    }
+
     const logPrompts = !settings.ai || settings.ai.logPrompts !== false;
     const prompt = engine.prompt ? engine.prompt(input || {}) : toolId;
 
@@ -131,6 +144,7 @@ function createAiRoutes(router) {
       limitation: result.limitation ? `${result.limitation} (${LIMITATION_DEFAULT})` : LIMITATION_DEFAULT,
       data: result.data || null,
       blocks,
+      actions,
       /** Entities the engine resolved, carried into the next turn of a conversation. */
       resolvedContext: result.context || null,
       conversationId: meta.conversationId || null,
@@ -366,6 +380,9 @@ function createAiRoutes(router) {
         status: run.status,
         // Kept with the message so a thread reopened later shows the same tables and charts.
         ...(run.blocks ? { blocks: run.blocks } : {}),
+        // Proposed changes live with the message too, so a reloaded thread still offers them, or
+        // shows how they ended.
+        ...(run.actions && run.actions.length ? { actions: run.actions } : {}),
         createdAt: new Date().toISOString(),
       };
 
@@ -426,6 +443,64 @@ function createAiRoutes(router) {
       } catch (error) {
         return res.status(error.status || 500).jsonp({ message: error.message, toolId: previous.toolId });
       }
+    }
+
+    // POST /ai/runs/:id/actions/:actionId — a person decided on a proposed change. The change itself
+    // was made (or not) by the browser through the owning feature's own hook and is audited there,
+    // carrying this run's id; this only records the outcome, once, on the run and its message.
+    const decision = req.path.match(/^\/ai\/runs\/([^/]+)\/actions\/([^/]+)$/);
+    if (req.method === 'POST' && decision) {
+      const run = db.get('aiRuns').find({ id: decision[1] }).value();
+      if (!run) return res.status(404).jsonp({ message: 'AI run not found' });
+      if (!req.auditUser) return res.status(401).jsonp({ message: 'Sign in before deciding on a proposed change' });
+
+      let outcome;
+      try {
+        outcome = decide(run.actions || [], decision[2], req.body || {}, { user: req.auditUser, now: new Date() });
+      } catch (error) {
+        return res.status(error.status || 400).jsonp({ message: error.message });
+      }
+
+      db.get('aiRuns').find({ id: run.id }).assign({ actions: outcome.actions }).value();
+      // The thread keeps its own copy beside the message, so a reloaded chat shows how it ended.
+      if (run.conversationId) {
+        const conversation = db.get('aiConversations').find({ id: run.conversationId }).value();
+        if (conversation) {
+          db.get('aiConversations')
+            .find({ id: conversation.id })
+            .assign({
+              messages: conversation.messages.map((message) =>
+                message.aiRunId === run.id ? { ...message, actions: outcome.actions } : message,
+              ),
+            })
+            .value();
+        }
+      }
+
+      const { decided, previous } = outcome;
+      db.get('auditLogs')
+        .push({
+          id: newId('aud'),
+          action: decided.status === 'done' ? 'ai.action.confirm' : 'ai.action.dismiss',
+          entity: 'aiRun',
+          entityId: run.id,
+          entityLabel: run.toolId,
+          userId: req.auditUser.id,
+          userEmail: req.auditUser.email,
+          oldValue: { status: previous.status },
+          newValue: { status: decided.status, result: decided.result },
+          aiRunId: run.id,
+          details: { action: decided.type, actionId: decided.id, risk: decided.risk, title: decided.title },
+          ip: req.ip,
+          userAgent: req.get('user-agent') || null,
+          createdAt: decided.decidedAt,
+        })
+        .value();
+
+      if (typeof req.scheduleDbWrite === 'function') req.scheduleDbWrite();
+      else db.write();
+
+      return res.jsonp(decided);
     }
 
     // POST /ai/runs/:id/review

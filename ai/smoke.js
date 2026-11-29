@@ -96,6 +96,7 @@ const CASES = [
   { toolId: 'generate-onboarding-plan', input: { employeeId: recentHire && recentHire.id } },
   { toolId: 'onboarding-document-checklist', input: { employeeId: recentHire && recentHire.id } },
   { toolId: 'onboarding-overdue-followup', input: {}, note: 'every record in progress' },
+  { toolId: 'onboarding-task-update', input: { employeeId: recentHire && recentHire.id, request: 'mark the laptop task done' }, note: 'a proposal only' },
   { toolId: 'draft-hr-email', input: { kind: 'welcome', employeeId: recentHire && recentHire.id }, note: 'welcome' },
   { toolId: 'attendance-insight', input: { days: 30 } },
   { toolId: 'attendance-trend-explainer', input: { days: 30 } },

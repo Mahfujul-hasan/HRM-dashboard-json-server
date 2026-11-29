@@ -69,12 +69,21 @@ GET  /ai/tools                 the catalogue, with each tool's enabled state
 POST /ai/run                   { toolId, input, entityType?, entityId? } → a draft run
 POST /ai/runs/:id/regenerate   re-runs the same tool and input as a new draft
 POST /ai/runs/:id/review       { action: approve | reject | edit, editedOutput?, note? }
+POST /ai/runs/:id/actions/:actionId   { outcome: done | dismissed, result? } — a person's decision on a
+                               change the assistant proposed (ai/actions.js); the server never makes it
 GET  /aiConversations          chat threads, with every message and its run
 GET  /aiRuns                   the usage log (plain json-server collection)
 ```
 
 A chat answer is an ordinary run: it carries the same sources, confidence, limitation and
 `status: "draft"`, and can be edited, approved, rejected or regenerated like any other.
+
+**Proposed changes** (`ai/actions.js`). An engine never writes, but it may *propose*: a run can carry
+`actions` ("save this as a draft announcement", "mark this onboarding task done"). The dashboard shows
+each as a card; when HR confirms, the dashboard makes the change through the page's own endpoint with
+an `X-AI-Run-Id` header, which `audit.js` stores as `aiRunId` on that write's audit entry, then calls
+`POST /ai/runs/:id/actions/:actionId` so the thread shows how it ended. Each action type declares its
+params and risk; a proposal that does not fit is a server error. `npm run test:actions`.
 
 **Leave AI** (`ai/engines/leave.js`, rules in `ai/leave-model.js`, which mirrors how the dashboard
 charges leave: leave year, accrual, sandwich rule, holidays by location). Three tools, all pure reads:

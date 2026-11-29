@@ -9,6 +9,7 @@
  */
 
 const { compose, confidenceFrom, source } = require('../helpers');
+const A = require('../actions');
 
 const KINDS = ['general', 'hr-notice', 'policy', 'holiday', 'event', 'training'];
 const TONES = ['neutral', 'formal', 'friendly', 'urgent'];
@@ -165,6 +166,10 @@ module.exports = [
     module: 'announcements',
     label: 'Draft Announcement',
     purpose: 'Drafts or rewrites an announcement for HR to review',
+    // A new draft comes with a proposal to save it; saving is unpublished and a person still reviews it.
+    kind: 'action',
+    risk: 'low',
+    ui: 'confirm',
     input: {
       kind: `one of ${KINDS.join(', ')} (default general)`,
       topic: 'string — what it is about (required unless rewriting)',
@@ -220,6 +225,13 @@ module.exports = [
           ? `${placeholders} detail(s) are left in square brackets because they were not given. Fill them in before publishing.`
           : 'Built from your brief and the records named as sources. Check every date and name before publishing.',
         data: { title, body, kind, tone, length, placeholders, publishAllowed: false },
+        actions: [
+          A.action('announcement.save-draft', {
+            title: 'Save as a draft announcement',
+            summary: 'Saved unpublished for everyone to start with. Nothing goes out until a person reviews and publishes it.',
+            params: { title, body, category: kind },
+          }),
+        ],
       };
     },
   },

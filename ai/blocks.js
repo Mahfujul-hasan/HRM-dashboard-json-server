@@ -206,4 +206,4 @@ function validateBlocks(blocks) {
   return blocks.map(blockProblem).filter(Boolean);
 }
 
-module.exports = { LIMITS, RECORD_KINDS, PAGES, ref, text, stat, table, chart, list, navigate, validateBlocks };
+module.exports = { LIMITS, RECORD_KINDS, PAGES, ref, refProblem, text, stat, table, chart, list, navigate, validateBlocks };

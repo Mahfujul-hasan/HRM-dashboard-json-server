@@ -150,6 +150,18 @@ function userFromRequest(db, req) {
   }
 }
 
+/**
+ * The AI run a change is attributed to. The browser sends `X-AI-Run-Id` on the write it makes
+ * when a person confirms something the assistant proposed; older screens put `aiRunId` in the
+ * body. Either way it only counts if that run exists, so an entry cannot point at nothing.
+ */
+function aiRunIdOf(db, req) {
+  const claimed = req.get('x-ai-run-id') || (req.body && req.body.aiRunId) || null;
+  if (typeof claimed !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(claimed)) return null;
+  const runs = db.get('aiRuns').value() || [];
+  return runs.some((run) => run.id === claimed) ? claimed : null;
+}
+
 function createAuditMiddleware(router, options = {}) {
   const db = router.db;
   const flushDelayMs = options.flushDelayMs ?? 750;
@@ -232,7 +244,7 @@ function createAuditMiddleware(router, options = {}) {
         userEmail: req.auditUser ? req.auditUser.email : null,
         oldValue: changes.oldValue,
         newValue: changes.newValue,
-        aiRunId: (req.body && req.body.aiRunId) || null,
+        aiRunId: aiRunIdOf(db, req),
         details: null,
         ip: req.ip,
         userAgent: req.get('user-agent') || null,
