@@ -136,6 +136,28 @@ const ACTION_TYPES = {
     },
   },
 
+  /**
+   * A pending leave request, for a person to approve or reject. The proposal carries only which
+   * request: the decision is the person's, made with the button they press on the card, and the
+   * card shows no recommendation. Cancelling an approved request is not offered from the chat.
+   */
+  'leave.decide': {
+    risk: 'high',
+    params: (params) => ({ leaveRequestId: id(params.leaveRequestId, 'leaveRequestId') }),
+  },
+
+  /** An announcement that is ready (and, if the AI wrote it, already approved by a reviewer) made visible. */
+  'announcement.publish': {
+    risk: 'medium',
+    params: (params) => ({ announcementId: id(params.announcementId, 'announcementId') }),
+  },
+
+  /** An announcement removed for good. Asked twice, because there is no undo. */
+  'announcement.delete': {
+    risk: 'high',
+    params: (params) => ({ announcementId: id(params.announcementId, 'announcementId') }),
+  },
+
   /** One onboarding task moved to another status. The browser rewrites the record's progress itself. */
   'onboarding.set-task-status': {
     risk: 'low',

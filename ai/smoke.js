@@ -39,6 +39,7 @@ const candidate = db.candidates.find((item) => item.stage === 'shortlisted') || 
 const job = db.jobs.find((item) => item.status === 'open') || db.jobs[0];
 const pendingLeave = db.leaveRequests.find((item) => item.status === 'pending');
 const approvedLeave = db.leaveRequests.find((item) => item.status === 'approved');
+const draftAnnouncement = db.announcements.find((item) => item.status === 'draft') || db.announcements[0];
 const draftRun = db.payrollRuns.find((item) => item.status === 'draft');
 const engagementSurvey = db.surveys.find((item) => item.type === 'engagement');
 const exitSurvey = db.surveys.find((item) => item.type === 'exit');
@@ -107,6 +108,11 @@ const CASES = [
   { toolId: 'leave-conflict-check', input: { leaveRequestId: approvedLeave && approvedLeave.id }, note: 'already decided' },
   { toolId: 'leave-decision-email', input: { leaveRequestId: approvedLeave && approvedLeave.id } },
   { toolId: 'leave-decision-email', input: { leaveRequestId: pendingLeave && pendingLeave.id, kind: 'rejection' }, note: 'before the decision' },
+  { toolId: 'decide-leave', input: { leaveRequestId: pendingLeave && pendingLeave.id }, note: 'a card, no recommendation' },
+  { toolId: 'decide-leave', input: { leaveRequestId: approvedLeave && approvedLeave.id }, note: 'already decided: no card' },
+  { toolId: 'publish-announcement', input: { announcementId: draftAnnouncement.id }, note: 'a proposal only' },
+  { toolId: 'delete-announcement', input: { announcementId: draftAnnouncement.id }, note: 'a proposal only' },
+  { toolId: 'page-only-handoff', input: { topic: 'payroll-finalize', month: '2026-10' }, note: 'explains, opens the page' },
   { toolId: 'leave-trend-explainer', input: { days: 90 } },
   { toolId: 'payroll-validation', input: { payrollRunId: draftRun && draftRun.id } },
   { toolId: 'payroll-variance-explainer', input: { payrollRunId: draftRun && draftRun.id } },

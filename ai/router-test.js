@@ -163,10 +163,15 @@ if (forward.input.withinDays !== 60) {
   failures.push(`"next 60 days" produced withinDays ${forward.input.withinDays}, expected 60`);
 }
 
-// "Approve X's leave" runs the conflict check; approving itself stays with HR.
+// "Approve X's leave" puts a card in front of HR, who presses the button; asking whether to is a question
+// and runs the conflict check, which only reports.
 const approval = route({ message: `approve the leave for ${other.fullName}`, db: view, now, context: {}, extra: {} });
-if (approval.toolId !== 'leave-conflict-check') {
-  failures.push(`Leave approval question went to ${approval.toolId}, expected leave-conflict-check`);
+if (approval.toolId !== 'decide-leave') {
+  failures.push(`Leave approval request went to ${approval.toolId}, expected decide-leave`);
+}
+const approvalQuestion = route({ message: `should I approve the leave for ${other.fullName}?`, db: view, now, context: {}, extra: {} });
+if (approvalQuestion.toolId !== 'leave-conflict-check') {
+  failures.push(`"Should I approve" went to ${approvalQuestion.toolId}, expected leave-conflict-check`);
 }
 
 // The kind of payroll message is read from the words, and a message to everyone names no one.

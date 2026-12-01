@@ -92,6 +92,13 @@ type, dates and employee-form values found, each with the line it came from — 
 Documents and/or opening the Add employee form. The thread keeps which files, never their words. A person's document
 is only offered for the register when the message names the employee. `npm run test:documents-chat`.
 
+**Sensitive operations** (`ai/engines/sensitive.js`). "Approve/reject X's leave", "publish <title>" and "delete <title>"
+return a proposal (`leave.decide` high, `announcement.publish` medium, `announcement.delete` high) that a person presses on a
+card in the chat; the browser runs the page's own hook and sends `X-AI-Run-Id`, so the audit entry names the run. The leave
+card carries only the request id and no recommendation. A question ("should I approve…") still goes to the conflict check.
+Finalizing payroll, salary changes, ratings and candidate decisions are never proposed: `page-only-handoff` explains and
+opens the page. `npm run test:sensitive`.
+
 **Leave AI** (`ai/engines/leave.js`, rules in `ai/leave-model.js`, which mirrors how the dashboard
 charges leave: leave year, accrual, sandwich rule, holidays by location). Three tools, all pure reads:
 `leave-conflict-check` (balance incl. accrual and adjustments, notice from the day the request was

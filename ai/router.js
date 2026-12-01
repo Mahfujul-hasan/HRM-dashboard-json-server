@@ -31,6 +31,7 @@ function extractEntities(message, db, now, carried = {}) {
     payrollRunId: /\bpr_\d+\b/i,
     surveyId: /\bsrv_\d+\b/i,
     trainingId: /\btrn_\d+\b/i,
+    announcementId: /\bann_\d+\b/i,
   };
   for (const [key, pattern] of Object.entries(idPatterns)) {
     const match = text.match(pattern);
@@ -83,6 +84,15 @@ function extractEntities(message, db, now, carried = {}) {
       .filter((item) => lower.includes(item.title.toLowerCase()))
       .sort((a, b) => b.title.length - a.title.length)[0];
     if (designation) entities.designationId = designation.id;
+  }
+
+  // Announcement by title, longest first so "Holiday Schedule" is not read as "Schedule".
+  if (!entities.announcementId) {
+    const announcement = db
+      .get('announcements')
+      .filter((item) => item.title.length > 4 && lower.includes(item.title.toLowerCase()))
+      .sort((a, b) => b.title.length - a.title.length)[0];
+    if (announcement) entities.announcementId = announcement.id;
   }
 
   // Survey by title or type.
@@ -147,7 +157,58 @@ function attendancePeriod(entities) {
   return input;
 }
 
+/**
+ * Things the assistant never does from the chat. Each is a handoff to the page where HR does it
+ * with that page's own checks and audit trail, so the answer explains and opens the page.
+ */
+const HANDOFF_TOPICS = [
+  ['payroll-finalize', /\b(finali[sz]e|lock|approve|submit|process|release|disburse)\b.{0,40}\b(payroll|pay ?run|payslips?)\b|\b(payroll|pay ?run)\b.{0,30}\b(finali[sz]e|lock)\b/i],
+  ['salary-change', /\b(raise|increase|increment|revise|change|update|set|give|cut|reduce|adjust|approve)\b.{0,40}\b(salary|compensation|wage)\b|\b(salary|pay) (raise|hike|increase|revision|change)\b/i],
+  ['performance-rating', /\b(rate|rating|score)\b.{0,40}\b(performance|review|appraisal)\b|\b(give|set|enter|assign|change|update)\b.{0,30}\brating\b/i],
+  ['candidate-decision', /\b(select|reject|hire|turn down)\b.{0,40}\bcandidate\b|\bcandidate\b.{0,40}\b(select|reject|hire)\b/i],
+];
+const NOT_A_DECISION = /\b(why|explain|compare|variance|report|summar[a-z]*|draft|write|compose|email|mail|letter|screen|match|validate|check|forecast|how (do|to|does|is))\b/i;
+
 const INTENTS = [
+  {
+    toolId: 'page-only-handoff',
+    patterns: HANDOFF_TOPICS.map(([, pattern]) => pattern),
+    except: [NOT_A_DECISION],
+    boost: 3,
+    build: (entities, message) => {
+      const topic = (HANDOFF_TOPICS.find(([, pattern]) => pattern.test(message)) || HANDOFF_TOPICS[0])[0];
+      return { topic, month: entities.month, employeeId: entities.employeeId, candidateId: entities.candidateId };
+    },
+  },
+  {
+    // "Approve Priya's leave": a card HR presses. "Should I approve it?" is a question and goes to the check.
+    toolId: 'decide-leave',
+    patterns: [
+      /^\W*(please\s+|(can|could|would) you\s+)?(approve|reject|decline|deny)\b.{0,60}\b(leave|time off)\b/i,
+      /\b(approve|reject|decline|deny)\b.{0,40}\b(leave|time off) (request|application)\b/i,
+      /\b(approve|reject|decline|deny)\b.{0,30}\blvr_\d+\b/i,
+    ],
+    except: [/\b(email|mail|letter|draft|write|compose|check|conflict|should|whether|can i|could i|would it|is it (ok|okay|safe|fine))\b/i],
+    boost: 3,
+    requiresAny: ['leaveRequestId', 'employeeId'],
+    build: (entities) => ({ leaveRequestId: entities.leaveRequestId, employeeId: entities.employeeId }),
+  },
+  {
+    toolId: 'publish-announcement',
+    patterns: [/\bpublish\b/i],
+    except: [/\b(unpublish|draft|write|compose|rewrite|shorter|longer|should|whether|how (do|to)|can i|jobs?|vacanc(y|ies)|surveys?|reports?|payslips?)\b/i],
+    boost: 2,
+    build: (entities) => ({ announcementId: entities.announcementId }),
+  },
+  {
+    toolId: 'delete-announcement',
+    // Both must be there: a word for removing, and the thing removed.
+    patterns: [/\b(delete|remove|discard|trash|get rid of)\b/i, /\b(announcements?|notices?|ann_\d+)\b/i],
+    all: true,
+    except: [/\b(how (do|to)|should|whether|can i|draft|write|compose)\b/i],
+    boost: 2,
+    build: (entities) => ({ announcementId: entities.announcementId }),
+  },
   {
     toolId: 'candidate-match-score',
     patterns: [/match score/i, /how good a (fit|match)/i, /\bscore\b.*candidate/i, /candidate.*\bscore\b/i, /suitab(le|ility)/i, /\bfit\b.*role/i],
@@ -533,9 +594,17 @@ function route({ message, db, now, context = {}, extra = {} }) {
   const fresh = extractEntities(message, db, now, {});
   const carried = { ...context, ...fresh };
 
+  // The words of a title are not instructions: "publish AI draft launch" is about a title that says
+  // "draft", so the guards that step aside for "draft" must not read it.
+  const named = fresh.announcementId ? db.byId('announcements', fresh.announcementId) : null;
+  const instruction = named ? message.toLowerCase().split(named.title.toLowerCase()).join(' ') : message;
+
   const scored = INTENTS.map((intent) => {
-    const hits = intent.patterns.filter((pattern) => pattern.test(message)).length;
-    if (!hits) return null;
+    if (intent.except && intent.except.some((pattern) => pattern.test(instruction))) return null;
+    const matched = intent.patterns.filter((pattern) => pattern.test(message)).length;
+    if (!matched || (intent.all && matched < intent.patterns.length)) return null;
+    // A boost lets a rule that must not lose to a loose keyword (a decision, a delete) win.
+    const hits = matched + (intent.boost || 0);
 
     /**
      * Carried entities are only used where they are meant to be: by a tool that needs a

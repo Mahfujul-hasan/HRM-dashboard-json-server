@@ -256,4 +256,4 @@ function createAuditMiddleware(router, options = {}) {
   };
 }
 
-module.exports = { createAuditMiddleware, TRACKED, diff, labelOf, resolveAction };
+module.exports = { aiRunIdOf, createAuditMiddleware, TRACKED, diff, labelOf, resolveAction };
