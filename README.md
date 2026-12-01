@@ -85,6 +85,13 @@ an `X-AI-Run-Id` header, which `audit.js` stores as `aiRunId` on that write's au
 `POST /ai/runs/:id/actions/:actionId` so the thread shows how it ended. Each action type declares its
 params and risk; a proposal that does not fit is a server error. `npm run test:actions`.
 
+**Files in the chat** (`ai/attachments.js`, `ai/engines/document-review.js`). `POST /ai/chat` takes `attachments`
+(at most 2): files the dashboard already stored with `POST /uploads` and read in the browser. A specific request
+about the file ("summarise this") goes to the tool that does it, with the text; anything else is **reviewed** — the
+type, dates and employee-form values found, each with the line it came from — and the answer proposes adding it to
+Documents and/or opening the Add employee form. The thread keeps which files, never their words. A person's document
+is only offered for the register when the message names the employee. `npm run test:documents-chat`.
+
 **Leave AI** (`ai/engines/leave.js`, rules in `ai/leave-model.js`, which mirrors how the dashboard
 charges leave: leave year, accrual, sandwich rule, holidays by location). Three tools, all pure reads:
 `leave-conflict-check` (balance incl. accrual and adjustments, notice from the day the request was

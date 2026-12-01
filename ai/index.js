@@ -27,6 +27,7 @@ const { buildGovernance } = require('./governance');
 const { pageEntities, sanitizePage } = require('./page-context');
 const { validateBlocks } = require('./blocks');
 const { decide, describeTool, validateActions } = require('./actions');
+const { attachmentMeta, combinedText, parseAttachments } = require('./attachments');
 
 const LIMITATION_DEFAULT =
   'Rule-based mock AI — review the source data before acting on this result.';
@@ -259,6 +260,14 @@ function createAiRoutes(router) {
         return res.status(403).jsonp({ message: 'AI is switched off in Settings → AI' });
       }
 
+      // Files the browser stored and read: refused up front if they are not what `/uploads` returned.
+      let attachments;
+      try {
+        attachments = parseAttachments(body.attachments);
+      } catch (error) {
+        return res.status(error.status || 400).jsonp({ message: error.message });
+      }
+
       const now = new Date();
       const view = createDbView(db, settings);
 
@@ -302,7 +311,7 @@ function createAiRoutes(router) {
             db: view,
             now,
             context: routingContext,
-            extra: { text: body.text || '' },
+            extra: { text: body.text || combinedText(attachments), attachments },
           });
         } catch (error) {
           return res.status(error.status || 400).jsonp({ message: error.message });
@@ -313,7 +322,7 @@ function createAiRoutes(router) {
           db: view,
           now,
           context: routingContext,
-          extra: { text: body.text || '' },
+          extra: { text: body.text || combinedText(attachments), attachments },
         });
       }
       const override = body.toolId
@@ -366,6 +375,8 @@ function createAiRoutes(router) {
         id: newId('msg'),
         role: 'user',
         content: message,
+        // Which files, never their words.
+        ...(attachments.length ? { attachments: attachmentMeta(attachments) } : {}),
         createdAt: now.toISOString(),
       };
       const assistantMessage = {

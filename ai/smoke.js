@@ -96,6 +96,7 @@ const CASES = [
   { toolId: 'generate-onboarding-plan', input: { employeeId: recentHire && recentHire.id } },
   { toolId: 'onboarding-document-checklist', input: { employeeId: recentHire && recentHire.id } },
   { toolId: 'onboarding-overdue-followup', input: {}, note: 'every record in progress' },
+  { toolId: 'review-document', input: { files: [{ uploadId: 'a1b2c3d4e5f6a1b2c3d4e5f6', fileName: 'a1b2c3d4e5f6a1b2c3d4e5f6.pdf', name: 'Remote-Work-Policy.pdf', mimeType: 'application/pdf', sizeBytes: 1000, text: 'Remote Work Policy. This policy applies to all employees.' }] }, note: 'a proposal only' },
   { toolId: 'prefill-employee-form', input: { request: 'add a new employee Jane Doe, jane@acme-test.com' }, note: 'a proposal only' },
   { toolId: 'onboarding-task-update', input: { employeeId: recentHire && recentHire.id, request: 'mark the laptop task done' }, note: 'a proposal only' },
   { toolId: 'draft-hr-email', input: { kind: 'welcome', employeeId: recentHire && recentHire.id }, note: 'welcome' },

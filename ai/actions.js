@@ -32,6 +32,15 @@ const WORK_MODES = ['on-site', 'hybrid', 'remote'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PHONE = /^[+\d][\d\s().-]{6,24}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const STORED_NAME = /^[a-f0-9]{24}\.[a-z0-9]{3,4}$/;
+const MIME = /^[a-z]+\/[a-z0-9.+-]+$/i;
+const GENDERS = ['male', 'female', 'non-binary', 'prefer-not-to-say'];
+const MARITAL_STATUSES = ['single', 'married', 'divorced', 'widowed'];
+const DOCUMENT_CATEGORIES = [
+  'offer-letter', 'appointment-letter', 'contract', 'nda', 'id-proof', 'work-authorization', 'tax-form',
+  'education-certificate', 'certification', 'experience-letter', 'resume', 'performance-record', 'policy',
+  'template', 'compliance', 'other',
+];
 
 function fail(message) {
   throw Object.assign(new Error(message), { status: 400 });
@@ -89,8 +98,41 @@ const ACTION_TYPES = {
         ...optional(params, 'employmentType', (v, k) => oneOf(v, k, EMPLOYMENT_TYPES)),
         ...optional(params, 'workMode', (v, k) => oneOf(v, k, WORK_MODES)),
         ...optional(params, 'joiningDate', (v, k) => matching(v, k, ISO_DATE, 'a date as YYYY-MM-DD')),
+        // What a CV, an ID or an offer letter can say about the person.
+        ...optional(params, 'dateOfBirth', (v, k) => matching(v, k, ISO_DATE, 'a date as YYYY-MM-DD')),
+        ...optional(params, 'gender', (v, k) => oneOf(v, k, GENDERS)),
+        ...optional(params, 'maritalStatus', (v, k) => oneOf(v, k, MARITAL_STATUSES)),
+        ...optional(params, 'nationality', (v, k) => text(v, k, { max: 60 })),
+        ...optional(params, 'presentAddress', (v, k) => text(v, k, { max: 200 })),
+        ...optional(params, 'permanentAddress', (v, k) => text(v, k, { max: 200 })),
+        ...optional(params, 'experienceYears', (v, k) => number(v, k, { min: 0, max: 60 })),
+        ...optional(params, 'skills', (v, k) => words(v, k, { count: 40, max: 40 })),
       };
       return clean;
+    },
+  },
+
+  /**
+   * A file that is already stored (it was attached to the chat and uploaded) recorded in the
+   * Documents register. The file is not uploaded again; `fileName` is what `/uploads` named it.
+   * `employeeId` is present only when HR named the employee: a document is never given to a guess.
+   */
+  'document.register': {
+    risk: 'low',
+    params: (params) => {
+      const fileName = matching(params.fileName, 'fileName', STORED_NAME, 'a stored file name');
+      return {
+        fileName,
+        originalName: text(params.originalName, 'originalName', { max: 200 }),
+        mimeType: matching(params.mimeType, 'mimeType', MIME, 'a media type'),
+        sizeBytes: number(params.sizeBytes, 'sizeBytes', { min: 1, max: 100 * 1024 * 1024 }),
+        title: text(params.title, 'title', { max: 120 }),
+        category: oneOf(params.category, 'category', DOCUMENT_CATEGORIES),
+        confidential: typeof params.confidential === 'boolean' ? params.confidential : fail('confidential must be true or false'),
+        ...optional(params, 'issueDate', (v, k) => matching(v, k, ISO_DATE, 'a date as YYYY-MM-DD')),
+        ...optional(params, 'expiryDate', (v, k) => matching(v, k, ISO_DATE, 'a date as YYYY-MM-DD')),
+        ...optional(params, 'employeeId', id),
+      };
     },
   },
 
@@ -113,6 +155,16 @@ function optional(params, key, check) {
 function matching(value, name, pattern, what) {
   if (typeof value !== 'string' || !pattern.test(value.trim())) fail(`${name} must be ${what}`);
   return value.trim();
+}
+
+function number(value, name, { min, max }) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) fail(`${name} must be a number from ${min} to ${max}`);
+  return value;
+}
+
+function words(value, name, { count, max }) {
+  if (!Array.isArray(value) || value.length > count) fail(`${name} must be a list of at most ${count}`);
+  return value.map((item) => text(item, name, { max }));
 }
 
 /** A proposal an engine returns. Throws on a type that does not exist or params that do not fit. */

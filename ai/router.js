@@ -563,6 +563,23 @@ function route({ message, db, now, context = {}, extra = {} }) {
   const runnable = scored.filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
   const blocked = scored.filter((item) => item.score === 0);
 
+  const hasFiles = Array.isArray(extra.attachments) && extra.attachments.length > 0;
+
+  /** The attached files, reviewed. Only the employee named in this very message counts as theirs. */
+  function reviewFiles(others) {
+    return {
+      toolId: 'review-document',
+      input: { files: extra.attachments, question: message, ...(fresh.employeeId ? { employeeId: fresh.employeeId } : {}) },
+      entities: fresh,
+      score: 1,
+      blocked: blocked.map((item) => ({ toolId: item.intent.toolId, missing: item.blockedBy })),
+      alternatives: others.slice(0, 3).map((item) => item.intent.toolId),
+      reason: 'You attached a file, so I reviewed it.',
+    };
+  }
+
+  if (!runnable.length && hasFiles) return reviewFiles([]);
+
   if (!runnable.length) {
     return {
       toolId: 'hr-data-query',
@@ -578,6 +595,12 @@ function route({ message, db, now, context = {}, extra = {} }) {
   }
 
   const best = runnable[0];
+
+  // A file came with the message. Anything specific about it (summarise, classify, a question) was
+  // matched above and now has its text; otherwise, or when HR asked to add a person, the files are
+  // reviewed and each way forward is offered.
+  if (hasFiles && best.intent.toolId === 'prefill-employee-form') return reviewFiles(runnable.slice(1));
+
   const input = best.intent.build(best.entities, message, extra, db) || {};
 
   return {
