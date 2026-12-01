@@ -43,7 +43,7 @@ function gateway(aiPatch = {}) {
   const middleware = createAiRoutes(router);
   retention.resetSweepClock();
 
-  const call = (method, route, body = {}, user = { id: 'u_1', email: 'hr@example.com' }) =>
+  const call = (method, route, body = {}, user = { id: 'u_1', email: 'hr@example.com', role: 'hr-admin' }) =>
     new Promise((resolve) => {
       const out = { status: 200, body: null };
       const res = {

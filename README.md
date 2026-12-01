@@ -104,6 +104,13 @@ each reads the collections and answers with a sentence, a table / chart, and a l
 one that does not find what it needs steps aside rather than guess. `ai/coverage-test.js` lists the questions per module
 and the route each must take, and checks the numbers against `db.json`. `npm run test:coverage`.
 
+**Readiness for a real model and backend** (`ai/planner.js`, `ai/tool-schema.js`, `ai/extract-text.js`, `ai/permissions.js`).
+The planner is the one place that picks a tool: `createAiRoutes(router, { planner })` takes a model-backed planner
+(`createLlmPlanner({ complete })`) in place of the rule router, and treats its call as untrusted. `GET /ai/tools` carries a
+JSON Schema for every tool and `?format=llm` the catalogue a tool-use API takes. A chat attachment with no `text` is read
+from the stored file when the server can. Roles live in one table; the user's role comes from `users`, not the token.
+`npm run test:readiness`; the swap checklist is in `docs/backend-handoff.md` §6.1 of the dashboard repo.
+
 **Leave AI** (`ai/engines/leave.js`, rules in `ai/leave-model.js`, which mirrors how the dashboard
 charges leave: leave year, accrual, sandwich rule, holidays by location). Three tools, all pure reads:
 `leave-conflict-check` (balance incl. accrual and adjustments, notice from the day the request was

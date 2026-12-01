@@ -144,7 +144,8 @@ function userFromRequest(db, req) {
     const payload = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
     const users = db.get('users').value() || [];
     const user = users.find((item) => item.id === payload.sub);
-    return user ? { id: user.id, email: user.email } : { id: payload.sub, email: payload.email };
+    // The role is read from the user's record, never from the token: a token cannot grant itself one.
+    return user ? { id: user.id, email: user.email, role: user.role } : { id: payload.sub, email: payload.email };
   } catch {
     return null;
   }

@@ -292,7 +292,7 @@ function uniqueWords(task) {
     state.auditLogs = [];
     const router = jsonServer.router(state);
     const middleware = createAiRoutes(router);
-    const call = (method, url, body, { user = { id: 'u_1', email: 'hr@example.com' } } = {}) =>
+    const call = (method, url, body, { user = { id: 'u_1', email: 'hr@example.com', role: 'hr-admin' } } = {}) =>
       new Promise((resolve) => {
         const out = { status: 200, body: null };
         const res = {

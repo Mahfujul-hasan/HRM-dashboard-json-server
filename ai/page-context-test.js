@@ -130,7 +130,7 @@ async function check(name, fn) {
           },
         };
         middleware(
-          { method: 'POST', path: '/ai/chat', body, query: {}, ip: '127.0.0.1', get: () => null, auditUser: { id: 'u_1', email: 'hr@example.com' } },
+          { method: 'POST', path: '/ai/chat', body, query: {}, ip: '127.0.0.1', get: () => null, auditUser: { id: 'u_1', email: 'hr@example.com', role: 'hr-admin' } },
           res,
           () => resolve({ status: 404, body: null }),
         );

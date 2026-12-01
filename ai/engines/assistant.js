@@ -9,6 +9,7 @@
 
 const { findEmployees } = require('../employee-match');
 const LOOKUPS = require('../lookups');
+const permissions = require('../permissions');
 const { addDays, average, bullets, compose, confidenceFrom, percent, round, money, monthFromText, source, table, tally, ymd } = require('../helpers');
 const B = require('../blocks');
 
@@ -662,12 +663,13 @@ const HANDLERS = [
   {
     key: 'employee-lookup',
     patterns: [/tell me about/i, /who is\b/i, /details? (of|for)\b/i, /profile of/i, /\brecord of\b/i, /leave balance/i, /salary of/i],
-    run({ db, message, now }) {
+    run({ db, message, now, role = permissions.DEFAULT_ROLE }) {
       const matches = findEmployees(db, message);
       if (!matches.length) return null;
 
       const employee = matches[0];
-      const wantsSensitive = SENSITIVE.some((word) => message.toLowerCase().includes(word));
+      // Pay is shown only when asked for, and only to a role that may see it.
+      const wantsSensitive = SENSITIVE.some((word) => message.toLowerCase().includes(word)) && permissions.canSeeSensitive(role);
       const manager = employee.reportingManagerId ? db.byId('employees', employee.reportingManagerId) : null;
       const location = db.byId('locations', employee.locationId);
 
@@ -796,7 +798,7 @@ module.exports = [
     input: { question: 'string — a plain-language question about the HR data' },
     prompt: (input) => String(input.question || '').trim(),
 
-    run({ input, db, now, tools }) {
+    run({ input, db, now, tools, role = permissions.DEFAULT_ROLE }) {
       const message = String(input.question || '').trim();
       if (!message) throw Object.assign(new Error('A question is required'), { status: 400 });
 
@@ -804,8 +806,20 @@ module.exports = [
 
       for (const handler of HANDLERS) {
         if (!handler.patterns.some((pattern) => pattern.test(message))) continue;
-        const result = handler.run({ db, now, message, tools: available });
+        const result = handler.run({ db, now, message, tools: available, role });
         if (!result) continue;
+
+        // The question was understood; this role may not have the answer. Said plainly, not as "I don't know".
+        const allowed = permissions.canUseLookup(role, handler.key);
+        if (!allowed.ok) {
+          return {
+            output: `${allowed.reason} Ask an HR administrator.`,
+            sources: [source('dataset', 'permissions', 'Role permissions')],
+            confidence: 0.9,
+            limitation: 'This answer is withheld by the role permission matrix, not by a lack of data.',
+            data: { handler: handler.key, withheld: true },
+          };
+        }
 
         // Every answer can be opened where it lives: an older handler that built no blocks gets its text and a link.
         const link = DEFAULT_LINKS[handler.key] ? DEFAULT_LINKS[handler.key](result) : null;

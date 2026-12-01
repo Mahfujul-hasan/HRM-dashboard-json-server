@@ -21,7 +21,7 @@
 const crypto = require('crypto');
 const registry = require('./registry');
 const helpers = require('./helpers');
-const { route, routeToTool } = require('./router');
+const { routeToTool } = require('./router');
 const retention = require('./retention');
 const { buildGovernance } = require('./governance');
 const { pageEntities, sanitizePage } = require('./page-context');
@@ -29,6 +29,10 @@ const { validateBlocks } = require('./blocks');
 const { openInPage } = require('./open-in-page');
 const { decide, describeTool, validateActions } = require('./actions');
 const { attachmentMeta, combinedText, parseAttachments } = require('./attachments');
+const { withText } = require('./extract-text');
+const permissions = require('./permissions');
+const { rulePlanner } = require('./planner');
+const { describeForModel, inputSchemaOf } = require('./tool-schema');
 
 const LIMITATION_DEFAULT =
   'Rule-based mock AI — review the source data before acting on this result.';
@@ -50,8 +54,9 @@ function newId(prefix) {
  * Confidential documents are hidden unless settings allow AI to see them, so the privacy rule
  * is enforced in one place rather than in twenty engines.
  */
-function createDbView(db, settings) {
-  const allowConfidential = Boolean(settings.ai && settings.ai.allowConfidentialDocuments);
+function createDbView(db, settings, role = permissions.DEFAULT_ROLE) {
+  // Two keys must both be turned: the setting allows it, and the person's role may see it.
+  const allowConfidential = Boolean(settings.ai && settings.ai.allowConfidentialDocuments) && permissions.canSeeConfidential(role);
 
   const get = (name) => {
     const rows = db.get(name).value() || [];
@@ -84,8 +89,19 @@ function toolEnabled(settings, toolId) {
   return { ok: true };
 }
 
-function createAiRoutes(router) {
+/**
+ * @param options.planner  decides which tool answers a chat message (see planner.js). The rule router
+ *                         by default; a model-backed planner is the swap for a real LLM.
+ */
+function createAiRoutes(router, { planner = rulePlanner } = {}) {
   const db = router.db;
+
+  /** What a person may run: switched on in settings, and allowed for their role. */
+  function usable(settings, role, tool) {
+    const enabled = toolEnabled(settings, tool.id);
+    if (!enabled.ok) return enabled;
+    return permissions.canUseTool(role, tool);
+  }
 
   /** Runs an engine and builds the stored AiRun. */
   function execute({ toolId, input, meta, user, settings }) {
@@ -95,11 +111,15 @@ function createAiRoutes(router) {
     const enabled = toolEnabled(settings, toolId);
     if (!enabled.ok) throw Object.assign(new Error(enabled.reason), { status: 403 });
 
-    const view = createDbView(db, settings);
+    const role = permissions.roleOf(user);
+    const allowed = permissions.canUseTool(role, engine);
+    if (!allowed.ok) throw Object.assign(new Error(allowed.reason), { status: 403 });
+
+    const view = createDbView(db, settings, role);
     const now = new Date();
 
     // `tools` lets the assistant describe what it can do without importing the registry.
-    const result = engine.run({ input: input || {}, db: view, settings, now, helpers, tools: registry.list() });
+    const result = engine.run({ input: input || {}, db: view, settings, now, helpers, tools: registry.list(), role });
 
     if (!result || typeof result.output !== 'string') {
       throw Object.assign(new Error(`Engine ${toolId} returned no output`), { status: 500 });
@@ -193,7 +213,7 @@ function createAiRoutes(router) {
     else db.write();
   }
 
-  return (req, res, next) => {
+  async function handle(req, res, next) {
     // The usage log and chat history are plain collections, not `/ai/` routes, but they are
     // where expired runs would be seen — so they trigger the retention sweep too.
     if (/^\/ai(Runs|Conversations)(\/|$)/.test(req.path)) {
@@ -228,10 +248,24 @@ function createAiRoutes(router) {
 
     // GET /ai/tools
     if (req.method === 'GET' && req.path === '/ai/tools') {
+      const role = permissions.roleOf(req.auditUser);
+      const tools = registry.list();
+
+      // `?format=llm`: the catalogue as a model's tool-use API takes it, limited to what this person may call.
+      if (req.query && req.query.format === 'llm') {
+        return res.jsonp(tools.filter((tool) => usable(settings, role, tool).ok).map(describeForModel));
+      }
+
       return res.jsonp(
-        registry.list().map((tool) => {
-          const state = toolEnabled(settings, tool.id);
-          return { ...tool, enabled: state.ok, disabledReason: state.ok ? null : state.reason };
+        tools.map((tool) => {
+          const state = usable(settings, role, tool);
+          return {
+            ...tool,
+            // Every tool carries a JSON Schema for its input, derived from its descriptor when it has none of its own.
+            inputSchema: inputSchemaOf(tool),
+            enabled: state.ok,
+            disabledReason: state.ok ? null : state.reason,
+          };
         }),
       );
     }
@@ -267,15 +301,18 @@ function createAiRoutes(router) {
       }
 
       // Files the browser stored and read: refused up front if they are not what `/uploads` returned.
+      // A file that came without its text is read here when the server can (plain text today; a real
+      // backend's OCR plugs into extract-text.js), so the contract is the same whichever side read it.
       let attachments;
       try {
-        attachments = parseAttachments(body.attachments);
+        attachments = withText(parseAttachments(body.attachments));
       } catch (error) {
         return res.status(error.status || 400).jsonp({ message: error.message });
       }
 
       const now = new Date();
-      const view = createDbView(db, settings);
+      const role = permissions.roleOf(req.auditUser);
+      const view = createDbView(db, settings, role);
 
       // Conversations carry resolved entities forward, so "what about her leave balance?"
       // still knows who "her" is.
@@ -308,7 +345,7 @@ function createAiRoutes(router) {
         if (!registry.get(body.toolId)) {
           return res.status(400).jsonp({ message: `Unknown AI tool: ${body.toolId}` });
         }
-        const allowed = toolEnabled(settings, body.toolId);
+        const allowed = usable(settings, role, registry.get(body.toolId));
         if (!allowed.ok) return res.status(403).jsonp({ message: allowed.reason });
         try {
           routing = routeToTool({
@@ -323,12 +360,18 @@ function createAiRoutes(router) {
           return res.status(error.status || 400).jsonp({ message: error.message });
         }
       } else {
-        routing = route({
+        // The planner decides; what it offers a model is only what this person may run.
+        const tools = registry.list().map((tool) => ({ ...tool, usable: usable(settings, role, tool).ok }));
+        routing = await planner.plan({
           message,
           db: view,
           now,
           context: routingContext,
           extra: { text: body.text || combinedText(attachments), attachments },
+          tools,
+          role,
+          page,
+          registry,
         });
       }
       const override = body.toolId
@@ -470,6 +513,9 @@ function createAiRoutes(router) {
       const run = db.get('aiRuns').find({ id: decision[1] }).value();
       if (!run) return res.status(404).jsonp({ message: 'AI run not found' });
       if (!req.auditUser) return res.status(401).jsonp({ message: 'Sign in before deciding on a proposed change' });
+      if (!permissions.canDecide(permissions.roleOf(req.auditUser))) {
+        return res.status(403).jsonp({ message: 'Your role cannot confirm or dismiss a proposed change.' });
+      }
 
       let outcome;
       try {
@@ -582,6 +628,12 @@ function createAiRoutes(router) {
     }
 
     return res.status(404).jsonp({ message: `Unknown AI endpoint: ${req.method} ${req.path}` });
+  }
+
+  return (req, res, next) => {
+    const done = handle(req, res, next);
+    if (done && typeof done.catch === 'function') done.catch(next);
+    return done;
   };
 }
 
