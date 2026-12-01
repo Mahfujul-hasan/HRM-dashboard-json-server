@@ -452,6 +452,7 @@ const INTENTS = [
       /(workforce|hr) (summary|briefing)/i,
       /summari[sz]e (today|the day)/i,
       /what needs (my |hr'?s? )?attention/i,
+      /\b(show|any|what|list)\b.{0,15}\b(alerts?|warnings?|flags?)\b(?!.*\b(payroll|attendance|data|survey)\b)/i,
       /what'?s (happening|going on) (today|right now)/i,
     ],
     build: (entities) => ({ departmentId: entities.departmentId }),
@@ -532,6 +533,7 @@ const INTENTS = [
       /(profile|record) summary/i,
       /(overview|rundown|brief(ing)?) (of|on|for) /i,
       /tell me about (this )?(employee|person)/i,
+      /\b(show|open|pull up|get|see)\b.{0,25}\b(profile|record|details)\b/i,
     ],
     requires: ['employeeId'],
     build: (entities) => ({ employeeId: entities.employeeId }),
@@ -588,6 +590,22 @@ const INTENTS = [
 /** A message that refers back to someone without naming them. */
 const REFERS_BACK = /\b(his|her|their|them|this (employee|person|candidate)|that (employee|person|candidate)|the same)\b/i;
 
+/**
+ * Questions that name a tool's subject but ask for a list or a count, not for the tool's work:
+ * "list draft announcements" is not "draft an announcement", "find the offer letter" is not
+ * "write an offer letter". They go to the data lookups instead.
+ */
+const LISTING_GUARDS = {
+  'draft-hr-email': [/^\W*(find|show|list|where|open|get|locate|pull up)\b/i],
+  'summarize-employee-profile': [/^\W*(open|go to|take me to|navigate to|jump to|bring up)\b/i],
+  'draft-announcement': [/^\W*(list|show|which|how many|what|are there)\b/i],
+  'document-expiry-assistant': [/\bannouncements?\b/i],
+  'analyze-survey-feedback': [
+    /\bhow many\b.{0,25}\bresponses?\b/i,
+    /\b(list|show|which|how many)\b.{0,20}\b(surveys?)\b(?!.*\b(results?|themes?|sentiment|comments?|feedback|analysis)\b)/i,
+  ],
+};
+
 function route({ message, db, now, context = {}, extra = {} }) {
   // Entities named in this message, and the fuller set including what the conversation carries.
   // Fresh always wins: naming someone new must replace whoever the thread was about.
@@ -601,6 +619,7 @@ function route({ message, db, now, context = {}, extra = {} }) {
 
   const scored = INTENTS.map((intent) => {
     if (intent.except && intent.except.some((pattern) => pattern.test(instruction))) return null;
+    if ((LISTING_GUARDS[intent.toolId] || []).some((pattern) => pattern.test(instruction))) return null;
     const matched = intent.patterns.filter((pattern) => pattern.test(message)).length;
     if (!matched || (intent.all && matched < intent.patterns.length)) return null;
     // A boost lets a rule that must not lose to a loose keyword (a decision, a delete) win.

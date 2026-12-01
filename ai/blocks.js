@@ -15,7 +15,7 @@
 
 const LIMITS = { blocks: 12, rows: 50, columns: 6, points: 24, items: 30, stats: 6 };
 
-const RECORD_KINDS = ['employee', 'candidate', 'job', 'onboarding', 'training', 'survey', 'performance-review'];
+const RECORD_KINDS = ['employee', 'candidate', 'job', 'onboarding', 'training', 'survey', 'performance-review', 'report'];
 const PAGES = [
   'employees',
   'departments',
@@ -31,6 +31,9 @@ const PAGES = [
   'announcements',
   'surveys',
   'reports',
+  'dashboard',
+  'audit-log',
+  'settings',
 ];
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -46,6 +49,7 @@ const ref = {
   training: (id) => ({ kind: 'training', id }),
   survey: (id) => ({ kind: 'survey', id }),
   performanceReview: (id) => ({ kind: 'performance-review', id }),
+  report: (id) => ({ kind: 'report', id }),
   payrollRun: (month) => ({ kind: 'payroll-run', month }),
   /** A list page, with the filters it reads from its URL (the browser keeps only the ones it knows). */
   page: (page, filters) => {

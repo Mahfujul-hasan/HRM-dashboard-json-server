@@ -99,6 +99,11 @@ card carries only the request id and no recommendation. A question ("should I ap
 Finalizing payroll, salary changes, ratings and candidate decisions are never proposed: `page-only-handoff` explains and
 opens the page. `npm run test:sensitive`.
 
+**Everyday questions** (`ai/lookups/`). `hr-data-query` is a list of lookups, one per kind of question, tried in order:
+each reads the collections and answers with a sentence, a table / chart, and a link to the page that lists the rest;
+one that does not find what it needs steps aside rather than guess. `ai/coverage-test.js` lists the questions per module
+and the route each must take, and checks the numbers against `db.json`. `npm run test:coverage`.
+
 **Leave AI** (`ai/engines/leave.js`, rules in `ai/leave-model.js`, which mirrors how the dashboard
 charges leave: leave year, accrual, sandwich rule, holidays by location). Three tools, all pure reads:
 `leave-conflict-check` (balance incl. accrual and adjustments, notice from the day the request was

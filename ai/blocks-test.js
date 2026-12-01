@@ -77,7 +77,7 @@ const types = (result) => result.blocks.map((block) => block.type);
       [[{ type: 'chart', kind: 'pie', data: [{ label: 'a', value: 1 }] }], 'unknown chart kind'],
       [[{ type: 'navigate', label: 'Open', ref: { kind: 'url', href: 'https://evil.example' } }], 'a URL as a reference'],
       [[{ type: 'navigate', label: 'Open', ref: { kind: 'employee', id: '../settings' } }], 'an id that is a path'],
-      [[{ type: 'navigate', label: 'Open', ref: { kind: 'page', page: 'settings' } }], 'a page the contract does not list'],
+      [[{ type: 'navigate', label: 'Open', ref: { kind: 'page', page: 'login' } }], 'a page the contract does not list'],
       [[{ type: 'navigate', label: 'Open', ref: { kind: 'payroll-run', month: '2026-13' } }], 'a month that is not one'],
       [Array.from({ length: B.LIMITS.blocks + 1 }, () => B.text('x')), 'too many blocks'],
     ];

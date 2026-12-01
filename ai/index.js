@@ -26,6 +26,7 @@ const retention = require('./retention');
 const { buildGovernance } = require('./governance');
 const { pageEntities, sanitizePage } = require('./page-context');
 const { validateBlocks } = require('./blocks');
+const { openInPage } = require('./open-in-page');
 const { decide, describeTool, validateActions } = require('./actions');
 const { attachmentMeta, combinedText, parseAttachments } = require('./attachments');
 
@@ -109,7 +110,12 @@ function createAiRoutes(router) {
     }
 
     // Blocks are optional, but a result that has them must have well-formed ones.
-    const blocks = result.blocks === undefined ? null : result.blocks;
+    let blocks = result.blocks === undefined ? null : result.blocks;
+    // An answer with no blocks of its own still says where it can be opened.
+    if (blocks === null) {
+      const link = openInPage(engine, result);
+      if (link) blocks = [link];
+    }
     if (blocks !== null) {
       const problems = validateBlocks(blocks);
       if (problems.length) {

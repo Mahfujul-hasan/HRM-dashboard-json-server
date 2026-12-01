@@ -7,6 +7,8 @@
  * the collections and returns the rows it used, so the answer can be traced.
  */
 
+const { findEmployees } = require('../employee-match');
+const LOOKUPS = require('../lookups');
 const { addDays, average, bullets, compose, confidenceFrom, percent, round, money, monthFromText, source, table, tally, ymd } = require('../helpers');
 const B = require('../blocks');
 
@@ -27,27 +29,25 @@ function designationTitle(db, id) {
   return designation ? designation.title : id;
 }
 
-/** Employees whose name appears in the question. */
-function findEmployees(db, text) {
-  const haystack = String(text).toLowerCase();
-  return db
-    .get('employees')
-    .filter((employee) => {
-      const full = employee.fullName.toLowerCase();
-      if (haystack.includes(full)) return true;
-      if (employee.employeeId && haystack.includes(employee.employeeId.toLowerCase())) return true;
-      // A distinctive single name is enough, as long as it is not a very short token.
-      return employee.lastName.length > 3 && haystack.includes(` ${employee.lastName.toLowerCase()}`);
-    })
-    .slice(0, 5);
-}
-
 /**
  * Handlers run in order and the first match answers, so the specific ones come first.
  * "How many people are on leave today?" is a leave question, not a headcount question, which
  * is why the headcount patterns refuse the qualifiers that belong to another handler.
  */
+/** Where each older handler's answer can be opened. */
+const DEFAULT_LINKS = {
+  'on-leave': () => ({ label: 'Open Leave requests', ref: B.ref.page('leave-requests', { status: 'approved' }) }),
+  probation: () => ({ label: 'Open Employees on probation', ref: B.ref.page('employees', { status: 'probation' }) }),
+  exits: () => ({ label: 'Open the Attrition report', ref: B.ref.report('attrition') }),
+  onboarding: () => ({ label: 'Open Onboarding', ref: B.ref.page('onboarding') }),
+  birthdays: () => ({ label: 'Open the Birthdays report', ref: B.ref.report('birthdays-anniversaries') }),
+  'training-status': () => ({ label: 'Open Training', ref: B.ref.page('training') }),
+  'performance-status': () => ({ label: 'Open Performance', ref: B.ref.page('performance') }),
+  'employee-lookup': (result) => (result.context && result.context.employeeId ? { label: 'Open the employee', ref: B.ref.employee(result.context.employeeId) } : null),
+};
+
 const HANDLERS = [
+  ...LOOKUPS,
   {
     // "Show me all employees in the Sales department", "who works in engineering". It steps
     // aside (returns null) when no department is named, so a general question reaches headcount.
@@ -807,13 +807,17 @@ module.exports = [
         const result = handler.run({ db, now, message, tools: available });
         if (!result) continue;
 
+        // Every answer can be opened where it lives: an older handler that built no blocks gets its text and a link.
+        const link = DEFAULT_LINKS[handler.key] ? DEFAULT_LINKS[handler.key](result) : null;
+        const blocks = result.blocks || (link ? [B.text(result.text), B.navigate(link)] : null);
+
         return {
           output: result.text,
           sources: result.sources,
           confidence: confidenceFrom({ evidence: result.evidence || 5, max: 0.85, base: 0.55 }),
           limitation: 'Counted from the records as they stand — anything not entered in the system is not included.',
           data: { handler: handler.key, ...result.data },
-          ...(result.blocks ? { blocks: result.blocks } : {}),
+          ...(blocks ? { blocks } : {}),
           context: result.context || null,
         };
       }
