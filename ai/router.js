@@ -31,6 +31,7 @@ function extractEntities(message, db, now, carried = {}) {
     payrollRunId: /\bpr_\d+\b/i,
     surveyId: /\bsrv_\d+\b/i,
     trainingId: /\btrn_\d+\b/i,
+    announcementId: /\bann_\d+\b/i,
   };
   for (const [key, pattern] of Object.entries(idPatterns)) {
     const match = text.match(pattern);
@@ -74,6 +75,24 @@ function extractEntities(message, db, now, carried = {}) {
   if (!entities.jobId) {
     const job = db.get('jobs').find((item) => lower.includes(item.title.toLowerCase()));
     if (job) entities.jobId = job.id;
+  }
+
+  // Designation by title, longest first so "Senior Engineer" is not read as "Engineer".
+  if (!entities.designationId) {
+    const designation = db
+      .get('designations')
+      .filter((item) => lower.includes(item.title.toLowerCase()))
+      .sort((a, b) => b.title.length - a.title.length)[0];
+    if (designation) entities.designationId = designation.id;
+  }
+
+  // Announcement by title, longest first so "Holiday Schedule" is not read as "Schedule".
+  if (!entities.announcementId) {
+    const announcement = db
+      .get('announcements')
+      .filter((item) => item.title.length > 4 && lower.includes(item.title.toLowerCase()))
+      .sort((a, b) => b.title.length - a.title.length)[0];
+    if (announcement) entities.announcementId = announcement.id;
   }
 
   // Survey by title or type.
@@ -138,12 +157,72 @@ function attendancePeriod(entities) {
   return input;
 }
 
+/**
+ * Things the assistant never does from the chat. Each is a handoff to the page where HR does it
+ * with that page's own checks and audit trail, so the answer explains and opens the page.
+ */
+const HANDOFF_TOPICS = [
+  ['payroll-finalize', /\b(finali[sz]e|lock|approve|submit|process|release|disburse)\b.{0,40}\b(payroll|pay ?run|payslips?)\b|\b(payroll|pay ?run)\b.{0,30}\b(finali[sz]e|lock)\b/i],
+  ['salary-change', /\b(raise|increase|increment|revise|change|update|set|give|cut|reduce|adjust|approve)\b.{0,40}\b(salary|compensation|wage)\b|\b(salary|pay) (raise|hike|increase|revision|change)\b/i],
+  ['performance-rating', /\b(rate|rating|score)\b.{0,40}\b(performance|review|appraisal)\b|\b(give|set|enter|assign|change|update)\b.{0,30}\brating\b/i],
+  ['candidate-decision', /\b(select|reject|hire|turn down)\b.{0,40}\bcandidate\b|\bcandidate\b.{0,40}\b(select|reject|hire)\b/i],
+];
+const NOT_A_DECISION = /\b(why|explain|compare|variance|report|summar[a-z]*|draft|write|compose|email|mail|letter|screen|match|validate|check|forecast|how (do|to|does|is))\b/i;
+
 const INTENTS = [
+  {
+    toolId: 'page-only-handoff',
+    patterns: HANDOFF_TOPICS.map(([, pattern]) => pattern),
+    except: [NOT_A_DECISION],
+    boost: 3,
+    build: (entities, message) => {
+      const topic = (HANDOFF_TOPICS.find(([, pattern]) => pattern.test(message)) || HANDOFF_TOPICS[0])[0];
+      return { topic, month: entities.month, employeeId: entities.employeeId, candidateId: entities.candidateId };
+    },
+  },
+  {
+    // "Approve Priya's leave": a card HR presses. "Should I approve it?" is a question and goes to the check.
+    toolId: 'decide-leave',
+    patterns: [
+      /^\W*(please\s+|(can|could|would) you\s+)?(approve|reject|decline|deny)\b.{0,60}\b(leave|time off)\b/i,
+      /\b(approve|reject|decline|deny)\b.{0,40}\b(leave|time off) (request|application)\b/i,
+      /\b(approve|reject|decline|deny)\b.{0,30}\blvr_\d+\b/i,
+    ],
+    except: [/\b(email|mail|letter|draft|write|compose|check|conflict|should|whether|can i|could i|would it|is it (ok|okay|safe|fine))\b/i],
+    boost: 3,
+    requiresAny: ['leaveRequestId', 'employeeId'],
+    build: (entities) => ({ leaveRequestId: entities.leaveRequestId, employeeId: entities.employeeId }),
+  },
+  {
+    toolId: 'publish-announcement',
+    patterns: [/\bpublish\b/i],
+    except: [/\b(unpublish|draft|write|compose|rewrite|shorter|longer|should|whether|how (do|to)|can i|jobs?|vacanc(y|ies)|surveys?|reports?|payslips?)\b/i],
+    boost: 2,
+    build: (entities) => ({ announcementId: entities.announcementId }),
+  },
+  {
+    toolId: 'delete-announcement',
+    // Both must be there: a word for removing, and the thing removed.
+    patterns: [/\b(delete|remove|discard|trash|get rid of)\b/i, /\b(announcements?|notices?|ann_\d+)\b/i],
+    all: true,
+    except: [/\b(how (do|to)|should|whether|can i|draft|write|compose)\b/i],
+    boost: 2,
+    build: (entities) => ({ announcementId: entities.announcementId }),
+  },
   {
     toolId: 'candidate-match-score',
     patterns: [/match score/i, /how good a (fit|match)/i, /\bscore\b.*candidate/i, /candidate.*\bscore\b/i, /suitab(le|ility)/i, /\bfit\b.*role/i],
     requires: ['candidateId'],
     build: (entities) => ({ candidateId: entities.candidateId, jobId: entities.jobId }),
+  },
+  {
+    toolId: 'suggest-interview-slots',
+    patterns: [/interview (slots?|times?|availability)/i, /(suggest|find|propose).*(slots?|times?).*interview/i, /when can (we|i) (interview|schedule)/i, /schedule.*interview/i, /available.*interview/i],
+    build: (entities) => ({
+      candidateId: entities.candidateId,
+      jobId: entities.jobId,
+      interviewerEmployeeIds: entities.employeeId ? [entities.employeeId] : [],
+    }),
   },
   {
     toolId: 'analyze-candidate-cv',
@@ -163,11 +242,13 @@ const INTENTS = [
   },
   {
     toolId: 'draft-hr-email',
-    patterns: [/draft.*(email|mail|letter|invitation|reply)/i, /write.*(email|mail)/i, /send.*(invitation|rejection|offer)/i, /\boffer letter\b/i],
+    patterns: [/welcome (email|mail|message)/i, /draft.*(email|mail|letter|invitation|reply)/i, /write.*(email|mail)/i, /send.*(invitation|rejection|offer)/i, /\boffer letter\b/i],
     build: (entities, message) => {
       const lower = message.toLowerCase();
-      const kind = /reject/.test(lower)
-        ? 'rejection'
+      const kind = /welcome/.test(lower)
+        ? 'welcome'
+        : /reject/.test(lower)
+          ? 'rejection'
         : /offer/.test(lower)
           ? 'offer'
           : /invit|schedule|interview/.test(lower)
@@ -244,6 +325,39 @@ const INTENTS = [
     build: (entities) => ({ payrollRunId: entities.payrollRunId, month: entities.month }),
   },
   {
+    toolId: 'payroll-variance-explainer',
+    patterns: [
+      /payroll.{0,40}(variance|variation|differ|change[sd]?|increase[sd]?|decrease[sd]?|higher|lower|rose|fell|moved|\b(up|down)\b)/i,
+      /(variance|variation).{0,30}(payroll|pay run|payslips?)/i,
+      /why.{0,40}(payroll|pay run|payslips?|salary (cost|bill))/i,
+      /(explain|compare).{0,40}(payroll|pay run)/i,
+      /(what|how).{0,20}(changed|moved|differs?).{0,30}(payroll|pay run|payslips?)/i,
+    ],
+    build: (entities) => ({ payrollRunId: entities.payrollRunId, month: entities.month }),
+  },
+  {
+    toolId: 'payroll-communication',
+    patterns: [
+      /(email|mail|message|notice|announcement|letter|note).{0,60}(payslips?|payroll|salary|pay run)/i,
+      /(payslips?|payroll|salary|pay run).{0,60}(email|mail|message|notice|announcement|letter)/i,
+      /\b(draft|write|prepare|compose)\b.{0,40}(payslips?|payroll|salary)/i,
+    ],
+    build: (entities, message) => {
+      const lower = message.toLowerCase();
+      const kind = /delay|late\b|postpone|behind schedule/.test(lower)
+        ? 'payroll-delay'
+        : /attendance/.test(lower)
+          ? 'attendance-query'
+          : /bank|account/.test(lower)
+            ? 'bank-details-request'
+            : /correct|mistake|wrong|error|reissue|re-issue/.test(lower)
+              ? 'payslip-correction'
+              : 'payslip-available';
+      // Fresh entities only, so a message to everyone does not inherit the last person asked about.
+      return { kind, payrollRunId: entities.payrollRunId, month: entities.month, employeeId: entities.employeeId };
+    },
+  },
+  {
     toolId: 'attendance-trend-explainer',
     patterns: [/attendance trends?/i, /explain (the )?attendance (trend|change|pattern)s?/i, /trends?.{0,30}attendance|attendance.{0,30}trends?/i, /explain (the )?(change|trend|difference|drop|rise|dip).{0,40}attendance/i, /why .*(attendance|absen|late)/i, /attendance.*(better|worse|improv|declin|dropp|chang)/i],
     build: (entities) => attendancePeriod(entities),
@@ -257,6 +371,38 @@ const INTENTS = [
     toolId: 'attendance-insight',
     patterns: [/attendance (anomal|pattern|insight|issue|problem)/i, /who (is|has been) (coming )?late/i, /absenteeism/i, /overtime (pattern|trend|too much)/i, /unusual.*attendance/i],
     build: (entities) => attendancePeriod(entities),
+  },
+  {
+    // Opens the Add employee form with what HR said; the form does the saving.
+    toolId: 'prefill-employee-form',
+    patterns: [
+      /\b(add|create|register)\b.{0,25}\b(new )?(employee|joiner|staff member|team member|new hire)\b/i,
+      /\bnew (employee|joiner|hire)\b.{0,40}\b(named|called)\b/i,
+      /\b(hire|onboard)\b.{0,12}\b(new )?(employee|joiner)\b.{0,5}\p{Lu}/iu,
+    ],
+    build: (entities, message) => ({ request: message }),
+  },
+  {
+    // Proposes a status change for one task; the person confirms it in the chat.
+    toolId: 'onboarding-task-update',
+    patterns: [
+      /\b(mark|set|tick|check off|flag)\b.{0,80}\b(task|checklist|onboarding)\b/i,
+      /\b(task|checklist item)\b.{0,60}\b(done|completed?|finished)\b/i,
+      /\b(complete|finish)\b.{0,40}\b(onboarding )?task\b/i,
+    ],
+    requires: ['employeeId'],
+    build: (entities, message) => ({ employeeId: entities.employeeId, request: message }),
+  },
+  {
+    toolId: 'onboarding-document-checklist',
+    patterns: [/onboarding documents?/i, /documents? (needed|required|outstanding|missing) .*(new|joiner|hire|onboard)/i, /document checklist/i, /what documents? .*(new|joiner|hire)/i],
+    requires: ['employeeId'],
+    build: (entities) => ({ employeeId: entities.employeeId }),
+  },
+  {
+    toolId: 'onboarding-overdue-followup',
+    patterns: [/overdue.*onboarding/i, /onboarding.*overdue/i, /onboarding (follow.?up|reminders?)/i, /chase.*onboarding/i, /late onboarding/i],
+    build: (entities) => ({ employeeId: entities.employeeId }),
   },
   {
     toolId: 'generate-onboarding-plan',
@@ -278,9 +424,62 @@ const INTENTS = [
   },
   {
     toolId: 'training-recommendation',
-    patterns: [/recommend.*training/i, /which (training|course)/i, /training for/i, /learning path/i],
+    patterns: [/recommend.*training/i, /which (training|course)/i, /training for/i],
     requires: ['employeeId'],
     build: (entities) => ({ employeeId: entities.employeeId }),
+  },
+  {
+    toolId: 'learning-path',
+    patterns: [/learning path/i, /development (plan|path)/i, /career path/i, /path (to|towards) /i],
+    requires: ['employeeId'],
+    build: (entities) => ({ employeeId: entities.employeeId, targetDesignationId: entities.designationId }),
+  },
+  {
+    toolId: 'training-feedback-summary',
+    patterns: [/training feedback/i, /feedback (on|for|about) .*(training|course|program)/i, /how (was|did|were) .*(training|course|program)/i, /training (results?|completion|evaluation)/i],
+    build: (entities) => ({ trainingId: entities.trainingId, departmentId: entities.trainingId ? undefined : entities.departmentId }),
+  },
+  {
+    toolId: 'internal-mobility',
+    patterns: [/internal (candidates?|mobility|hires?|moves?)/i, /who (could|can|might) (fill|step into|take over|move into)/i, /succession/i, /promote (from within|internally)/i],
+    requires: ['designationId'],
+    build: (entities) => ({ designationId: entities.designationId }),
+  },
+  {
+    toolId: 'daily-workforce-summary',
+    patterns: [
+      /(daily|today'?s?|morning) (workforce |hr )?(summary|briefing|overview|update)/i,
+      /(workforce|hr) (summary|briefing)/i,
+      /summari[sz]e (today|the day)/i,
+      /what needs (my |hr'?s? )?attention/i,
+      /\b(show|any|what|list)\b.{0,15}\b(alerts?|warnings?|flags?)\b(?!.*\b(payroll|attendance|data|survey)\b)/i,
+      /what'?s (happening|going on) (today|right now)/i,
+    ],
+    build: (entities) => ({ departmentId: entities.departmentId }),
+  },
+  {
+    toolId: 'draft-announcement',
+    patterns: [/(draft|write|create|compose|prepare|word).*(announcement|notice)/i, /announce (that|the|a|our)/i, /(holiday|policy|event|training) (notice|announcement)/i],
+    build: (entities, message) => {
+      const lower = message.toLowerCase();
+      const kind = /holiday/.test(lower)
+        ? 'holiday'
+        : /polic/.test(lower)
+          ? 'policy'
+          : /training|course/.test(lower)
+            ? 'training'
+            : /event|invit|party|picnic/.test(lower)
+              ? 'event'
+              : /hr notice/.test(lower)
+                ? 'hr-notice'
+                : 'general';
+      const topic = message
+        .replace(/^(please\s+)?(can you\s+)?(draft|write|create|compose|prepare)\s+(me\s+)?(an?\s+|the\s+)?/i, '')
+        .replace(/^(announcement|notice)\s*(about|on|for|regarding|that)?\s*/i, '')
+        .replace(/[?.!]+$/, '')
+        .trim();
+      return { kind, topic: topic || message.trim() };
+    },
   },
   {
     toolId: 'analyze-exit-interview',
@@ -334,6 +533,7 @@ const INTENTS = [
       /(profile|record) summary/i,
       /(overview|rundown|brief(ing)?) (of|on|for) /i,
       /tell me about (this )?(employee|person)/i,
+      /\b(show|open|pull up|get|see)\b.{0,25}\b(profile|record|details)\b/i,
     ],
     requires: ['employeeId'],
     build: (entities) => ({ employeeId: entities.employeeId }),
@@ -390,15 +590,40 @@ const INTENTS = [
 /** A message that refers back to someone without naming them. */
 const REFERS_BACK = /\b(his|her|their|them|this (employee|person|candidate)|that (employee|person|candidate)|the same)\b/i;
 
+/**
+ * Questions that name a tool's subject but ask for a list or a count, not for the tool's work:
+ * "list draft announcements" is not "draft an announcement", "find the offer letter" is not
+ * "write an offer letter". They go to the data lookups instead.
+ */
+const LISTING_GUARDS = {
+  'draft-hr-email': [/^\W*(find|show|list|where|open|get|locate|pull up)\b/i],
+  'summarize-employee-profile': [/^\W*(open|go to|take me to|navigate to|jump to|bring up)\b/i],
+  'draft-announcement': [/^\W*(list|show|which|how many|what|are there)\b/i],
+  'document-expiry-assistant': [/\bannouncements?\b/i],
+  'analyze-survey-feedback': [
+    /\bhow many\b.{0,25}\bresponses?\b/i,
+    /\b(list|show|which|how many)\b.{0,20}\b(surveys?)\b(?!.*\b(results?|themes?|sentiment|comments?|feedback|analysis)\b)/i,
+  ],
+};
+
 function route({ message, db, now, context = {}, extra = {} }) {
   // Entities named in this message, and the fuller set including what the conversation carries.
   // Fresh always wins: naming someone new must replace whoever the thread was about.
   const fresh = extractEntities(message, db, now, {});
   const carried = { ...context, ...fresh };
 
+  // The words of a title are not instructions: "publish AI draft launch" is about a title that says
+  // "draft", so the guards that step aside for "draft" must not read it.
+  const named = fresh.announcementId ? db.byId('announcements', fresh.announcementId) : null;
+  const instruction = named ? message.toLowerCase().split(named.title.toLowerCase()).join(' ') : message;
+
   const scored = INTENTS.map((intent) => {
-    const hits = intent.patterns.filter((pattern) => pattern.test(message)).length;
-    if (!hits) return null;
+    if (intent.except && intent.except.some((pattern) => pattern.test(instruction))) return null;
+    if ((LISTING_GUARDS[intent.toolId] || []).some((pattern) => pattern.test(instruction))) return null;
+    const matched = intent.patterns.filter((pattern) => pattern.test(message)).length;
+    if (!matched || (intent.all && matched < intent.patterns.length)) return null;
+    // A boost lets a rule that must not lose to a loose keyword (a decision, a delete) win.
+    const hits = matched + (intent.boost || 0);
 
     /**
      * Carried entities are only used where they are meant to be: by a tool that needs a
@@ -426,6 +651,23 @@ function route({ message, db, now, context = {}, extra = {} }) {
   const runnable = scored.filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
   const blocked = scored.filter((item) => item.score === 0);
 
+  const hasFiles = Array.isArray(extra.attachments) && extra.attachments.length > 0;
+
+  /** The attached files, reviewed. Only the employee named in this very message counts as theirs. */
+  function reviewFiles(others) {
+    return {
+      toolId: 'review-document',
+      input: { files: extra.attachments, question: message, ...(fresh.employeeId ? { employeeId: fresh.employeeId } : {}) },
+      entities: fresh,
+      score: 1,
+      blocked: blocked.map((item) => ({ toolId: item.intent.toolId, missing: item.blockedBy })),
+      alternatives: others.slice(0, 3).map((item) => item.intent.toolId),
+      reason: 'You attached a file, so I reviewed it.',
+    };
+  }
+
+  if (!runnable.length && hasFiles) return reviewFiles([]);
+
   if (!runnable.length) {
     return {
       toolId: 'hr-data-query',
@@ -441,6 +683,12 @@ function route({ message, db, now, context = {}, extra = {} }) {
   }
 
   const best = runnable[0];
+
+  // A file came with the message. Anything specific about it (summarise, classify, a question) was
+  // matched above and now has its text; otherwise, or when HR asked to add a person, the files are
+  // reviewed and each way forward is offered.
+  if (hasFiles && best.intent.toolId === 'prefill-employee-form') return reviewFiles(runnable.slice(1));
+
   const input = best.intent.build(best.entities, message, extra, db) || {};
 
   return {
@@ -454,4 +702,45 @@ function route({ message, db, now, context = {}, extra = {} }) {
   };
 }
 
-module.exports = { route, extractEntities, INTENTS };
+/**
+ * The same message sent to a tool the person chose instead of the one the router picked.
+ *
+ * The router's own intent for that tool is used to build its input from the message, so a tool
+ * that needs a subject still needs one: "the leave decision email" with no request named is
+ * refused with what is missing, not run on a guess. A tool with no way to be built from a
+ * message cannot be chosen from the chat.
+ */
+function routeToTool({ toolId, message, db, now, context = {}, extra = {} }) {
+  const fresh = extractEntities(message, db, now, {});
+  const entities = { ...context, ...fresh };
+
+  if (toolId === 'hr-data-query') {
+    return { toolId, input: { question: message }, entities: fresh, score: 0, blocked: [], alternatives: [], reason: 'Chosen by you.' };
+  }
+
+  const intent = INTENTS.find((item) => item.toolId === toolId);
+  if (!intent) {
+    throw Object.assign(new Error(`${toolId} cannot be run from a chat message. Open it where it is used.`), { status: 400 });
+  }
+
+  const missing = [
+    ...(intent.requires || []).filter((key) => !entities[key]),
+    ...(intent.requiresAny && !intent.requiresAny.some((key) => entities[key]) ? [intent.requiresAny.join(' or ')] : []),
+    ...(intent.requiresText && !extra.text ? ['document text'] : []),
+  ];
+  if (missing.length) {
+    throw Object.assign(new Error(`${toolId} needs ${missing.join(', ')}. Name it in your message and try again.`), { status: 400 });
+  }
+
+  return {
+    toolId,
+    input: intent.build(entities, message, extra, db) || {},
+    entities,
+    score: 0,
+    blocked: [],
+    alternatives: [],
+    reason: 'Chosen by you.',
+  };
+}
+
+module.exports = { route, routeToTool, extractEntities, INTENTS };

@@ -63,17 +63,53 @@ module screens can call one directly in context — "check conflicts" on a leave
 example — but nobody has to pick a category to ask a question.
 
 ```
-POST /ai/chat                  { message, conversationId?, text? } → reply + routing + run
+POST /ai/chat                  { message, conversationId?, text?, entityType?, entityId? } → reply + routing + run
+                               (entityType/entityId = the record on screen; see ai/page-context.js)
 GET  /ai/tools                 the catalogue, with each tool's enabled state
 POST /ai/run                   { toolId, input, entityType?, entityId? } → a draft run
 POST /ai/runs/:id/regenerate   re-runs the same tool and input as a new draft
 POST /ai/runs/:id/review       { action: approve | reject | edit, editedOutput?, note? }
+POST /ai/runs/:id/actions/:actionId   { outcome: done | dismissed, result? } — a person's decision on a
+                               change the assistant proposed (ai/actions.js); the server never makes it
 GET  /aiConversations          chat threads, with every message and its run
 GET  /aiRuns                   the usage log (plain json-server collection)
 ```
 
 A chat answer is an ordinary run: it carries the same sources, confidence, limitation and
 `status: "draft"`, and can be edited, approved, rejected or regenerated like any other.
+
+**Proposed changes** (`ai/actions.js`). An engine never writes, but it may *propose*: a run can carry
+`actions` ("save this as a draft announcement", "mark this onboarding task done"). The dashboard shows
+each as a card; when HR confirms, the dashboard makes the change through the page's own endpoint with
+an `X-AI-Run-Id` header, which `audit.js` stores as `aiRunId` on that write's audit entry, then calls
+`POST /ai/runs/:id/actions/:actionId` so the thread shows how it ended. Each action type declares its
+params and risk; a proposal that does not fit is a server error. `npm run test:actions`.
+
+**Files in the chat** (`ai/attachments.js`, `ai/engines/document-review.js`). `POST /ai/chat` takes `attachments`
+(at most 2): files the dashboard already stored with `POST /uploads` and read in the browser. A specific request
+about the file ("summarise this") goes to the tool that does it, with the text; anything else is **reviewed** — the
+type, dates and employee-form values found, each with the line it came from — and the answer proposes adding it to
+Documents and/or opening the Add employee form. The thread keeps which files, never their words. A person's document
+is only offered for the register when the message names the employee. `npm run test:documents-chat`.
+
+**Sensitive operations** (`ai/engines/sensitive.js`). "Approve/reject X's leave", "publish <title>" and "delete <title>"
+return a proposal (`leave.decide` high, `announcement.publish` medium, `announcement.delete` high) that a person presses on a
+card in the chat; the browser runs the page's own hook and sends `X-AI-Run-Id`, so the audit entry names the run. The leave
+card carries only the request id and no recommendation. A question ("should I approve…") still goes to the conflict check.
+Finalizing payroll, salary changes, ratings and candidate decisions are never proposed: `page-only-handoff` explains and
+opens the page. `npm run test:sensitive`.
+
+**Everyday questions** (`ai/lookups/`). `hr-data-query` is a list of lookups, one per kind of question, tried in order:
+each reads the collections and answers with a sentence, a table / chart, and a link to the page that lists the rest;
+one that does not find what it needs steps aside rather than guess. `ai/coverage-test.js` lists the questions per module
+and the route each must take, and checks the numbers against `db.json`. `npm run test:coverage`.
+
+**Readiness for a real model and backend** (`ai/planner.js`, `ai/tool-schema.js`, `ai/extract-text.js`, `ai/permissions.js`).
+The planner is the one place that picks a tool: `createAiRoutes(router, { planner })` takes a model-backed planner
+(`createLlmPlanner({ complete })`) in place of the rule router, and treats its call as untrusted. `GET /ai/tools` carries a
+JSON Schema for every tool and `?format=llm` the catalogue a tool-use API takes. A chat attachment with no `text` is read
+from the stored file when the server can. Roles live in one table; the user's role comes from `users`, not the token.
+`npm run test:readiness`; the swap checklist is in `docs/backend-handoff.md` §6.1 of the dashboard repo.
 
 **Leave AI** (`ai/engines/leave.js`, rules in `ai/leave-model.js`, which mirrors how the dashboard
 charges leave: leave year, accrual, sandwich rule, holidays by location). Three tools, all pure reads:
@@ -83,6 +119,17 @@ attendance already recorded), `leave-decision-email` (an approval, rejection or 
 for HR to edit and send) and `leave-trend-explainer` (this period against the one before). Leave
 policy questions go to `ask-hr-policy`. None of them approves or rejects anything: that is
 `POST /leave/requests/:id/decision`, called by HR from the dashboard. `npm run test:leave-ai`.
+
+**Payroll AI** (`ai/engines/payroll.js`, rules in `ai/payroll-model.js` and `ai/payroll-variance.js`).
+Three tools, all pure reads, none of which puts an amount in its text or data — a result is stored
+and shown before anyone has asked to see pay: `payroll-validation` (missing attendance, shared bank
+accounts, duplicate payslips, pay outside the band or far from the role or last month, unusual
+deductions; high and medium findings join the run's blockers when finalizing with `aiRunId`),
+`payroll-variance-explainer` (what moved the total against last month — joiners, leavers, pay
+revisions, part months, overtime, absence, deductions — as points of last month's net, plus who
+changed most) and `payroll-communication` (payslips ready, delay, attendance query, bank-details
+request, payslip correction; to one person or everyone, with placeholders left for HR). None of
+them calculates, approves or finalizes pay. `npm run test:payroll`.
 
 Conversations remember the subject, so a follow-up works: "tell me about Stan Marquardt" then
 "what is his skill gap?" runs the skill-gap engine for Stan. Naming someone else replaces the

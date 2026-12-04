@@ -52,21 +52,41 @@ const CASES = [
   { message: 'when does the leave year start?', expect: 'ask-hr-policy' },
   { message: 'what is the rule on half day leave?', expect: 'ask-hr-policy' },
   { message: 'validate the payroll before i finalise it', expect: 'payroll-validation' },
+  { message: 'why did payroll go up in october?', expect: 'payroll-variance-explainer' },
+  { message: 'explain the payroll variance against last month', expect: 'payroll-variance-explainer' },
+  { message: 'what changed in payroll since last month', expect: 'payroll-variance-explainer' },
+  { message: 'draft an email telling staff the payslips are ready', expect: 'payroll-communication' },
+  { message: 'write a message about the payroll delay', expect: 'payroll-communication' },
+  { message: `email ${employee.fullName} about their missing attendance before payroll`, expect: 'payroll-communication' },
+  { message: `draft a payslip correction notice for ${employee.fullName}`, expect: 'payroll-communication' },
   { message: 'find attendance anomalies in the last 14 days', expect: 'attendance-insight' },
   { message: 'explain the attendance trend this month', expect: 'attendance-trend-explainer' },
   { message: 'why did attendance drop last month', expect: 'attendance-trend-explainer' },
   { message: 'is the attendance data ready for the report?', expect: 'attendance-data-check' },
   { message: `what is the match score for ${candidate.fullName}?`, expect: 'candidate-match-score' },
   { message: `summarise the cv of ${candidate.fullName}`, expect: 'analyze-candidate-cv' },
+  { message: `suggest interview times for ${candidate.fullName}`, expect: 'suggest-interview-slots' },
+  { message: 'when can we interview them next week?', expect: 'suggest-interview-slots' },
   { message: 'write a job description for a Software Engineer', expect: 'generate-job-description' },
   { message: 'what interview questions should i ask?', expect: 'generate-interview-questions' },
   { message: `draft a rejection email for ${candidate.fullName}`, expect: 'draft-hr-email' },
   { message: `create an onboarding plan for ${employee.fullName}`, expect: 'generate-onboarding-plan' },
+  { message: `which onboarding documents are missing for ${employee.fullName}?`, expect: 'onboarding-document-checklist' },
+  { message: 'which onboarding tasks are overdue?', expect: 'onboarding-overdue-followup' },
+  { message: `draft a welcome email for ${employee.fullName}`, expect: 'draft-hr-email' },
   { message: `draft the performance review for ${employee.fullName}`, expect: 'performance-feedback-summary' },
   { message: `summarize the profile of ${employee.fullName}`, expect: 'summarize-employee-profile' },
   { message: `give me a profile summary for ${employee.fullName}`, expect: 'summarize-employee-profile' },
   { message: `what is the skill gap for ${employee.fullName}?`, expect: 'skill-gap-analyzer' },
   { message: `recommend training for ${employee.fullName}`, expect: 'training-recommendation' },
+  { message: `build a learning path for ${employee.fullName}`, expect: 'learning-path' },
+  { message: 'how did the training go? any feedback on the courses', expect: 'training-feedback-summary' },
+  { message: 'draft an announcement about the office closing early on Friday', expect: 'draft-announcement' },
+  { message: 'write a holiday notice for the team', expect: 'draft-announcement' },
+  { message: 'give me the daily workforce summary', expect: 'daily-workforce-summary' },
+  { message: 'what needs my attention today?', expect: 'daily-workforce-summary' },
+  { message: 'summarize today', expect: 'daily-workforce-summary' },
+  { message: `who could fill the ${db.designations[0].title} role from inside?`, expect: 'internal-mobility' },
   { message: 'what are people saying in the engagement survey?', expect: 'analyze-survey-feedback' },
   { message: 'why are people leaving?', expect: 'analyze-exit-interview' },
   { message: 'which documents are expiring this month?', expect: 'document-expiry-assistant' },
@@ -143,10 +163,24 @@ if (forward.input.withinDays !== 60) {
   failures.push(`"next 60 days" produced withinDays ${forward.input.withinDays}, expected 60`);
 }
 
-// "Approve X's leave" runs the conflict check; approving itself stays with HR.
+// "Approve X's leave" puts a card in front of HR, who presses the button; asking whether to is a question
+// and runs the conflict check, which only reports.
 const approval = route({ message: `approve the leave for ${other.fullName}`, db: view, now, context: {}, extra: {} });
-if (approval.toolId !== 'leave-conflict-check') {
-  failures.push(`Leave approval question went to ${approval.toolId}, expected leave-conflict-check`);
+if (approval.toolId !== 'decide-leave') {
+  failures.push(`Leave approval request went to ${approval.toolId}, expected decide-leave`);
+}
+const approvalQuestion = route({ message: `should I approve the leave for ${other.fullName}?`, db: view, now, context: {}, extra: {} });
+if (approvalQuestion.toolId !== 'leave-conflict-check') {
+  failures.push(`"Should I approve" went to ${approvalQuestion.toolId}, expected leave-conflict-check`);
+}
+
+// The kind of payroll message is read from the words, and a message to everyone names no one.
+const delayNotice = route({ message: 'draft a message about the payroll delay', db: view, now, context: { employeeId: employee.id }, extra: {} });
+if (delayNotice.input.kind !== 'payroll-delay') failures.push(`A delay message was read as ${delayNotice.input.kind}`);
+if (delayNotice.input.employeeId) failures.push('A message to everyone inherited the carried employee');
+const attendanceNotice = route({ message: `email ${employee.fullName} about their missing attendance before payroll`, db: view, now, context: {}, extra: {} });
+if (attendanceNotice.input.kind !== 'attendance-query' || attendanceNotice.input.employeeId !== employee.id) {
+  failures.push(`An attendance message was read as ${JSON.stringify(attendanceNotice.input)}`);
 }
 
 console.log('');

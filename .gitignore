@@ -7,3 +7,6 @@ db.*.json
 
 # Uploaded files
 uploads/
+
+# Database backups taken from Settings (full copies of the data)
+backups/

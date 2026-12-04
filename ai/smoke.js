@@ -39,6 +39,7 @@ const candidate = db.candidates.find((item) => item.stage === 'shortlisted') || 
 const job = db.jobs.find((item) => item.status === 'open') || db.jobs[0];
 const pendingLeave = db.leaveRequests.find((item) => item.status === 'pending');
 const approvedLeave = db.leaveRequests.find((item) => item.status === 'approved');
+const draftAnnouncement = db.announcements.find((item) => item.status === 'draft') || db.announcements[0];
 const draftRun = db.payrollRuns.find((item) => item.status === 'draft');
 const engagementSurvey = db.surveys.find((item) => item.type === 'engagement');
 const exitSurvey = db.surveys.find((item) => item.type === 'exit');
@@ -90,8 +91,16 @@ const CASES = [
   { toolId: 'generate-interview-questions', input: { jobId: job && job.id, round: 'technical' } },
   { toolId: 'analyze-candidate-cv', input: { candidateId: candidate && candidate.id, cvText: SAMPLE_CV } },
   { toolId: 'candidate-match-score', input: { candidateId: candidate && candidate.id } },
+  { toolId: 'suggest-interview-slots', input: { candidateId: candidate && candidate.id, interviewerEmployeeIds: activeEmployee ? [activeEmployee.id] : [] } },
+  { toolId: 'suggest-interview-slots', input: { durationMinutes: 60 }, note: 'no panel' },
   { toolId: 'draft-hr-email', input: { kind: 'interview-invitation', candidateId: candidate && candidate.id, interviewDate: 'Thursday at 10:00' } },
   { toolId: 'generate-onboarding-plan', input: { employeeId: recentHire && recentHire.id } },
+  { toolId: 'onboarding-document-checklist', input: { employeeId: recentHire && recentHire.id } },
+  { toolId: 'onboarding-overdue-followup', input: {}, note: 'every record in progress' },
+  { toolId: 'review-document', input: { files: [{ uploadId: 'a1b2c3d4e5f6a1b2c3d4e5f6', fileName: 'a1b2c3d4e5f6a1b2c3d4e5f6.pdf', name: 'Remote-Work-Policy.pdf', mimeType: 'application/pdf', sizeBytes: 1000, text: 'Remote Work Policy. This policy applies to all employees.' }] }, note: 'a proposal only' },
+  { toolId: 'prefill-employee-form', input: { request: 'add a new employee Jane Doe, jane@acme-test.com' }, note: 'a proposal only' },
+  { toolId: 'onboarding-task-update', input: { employeeId: recentHire && recentHire.id, request: 'mark the laptop task done' }, note: 'a proposal only' },
+  { toolId: 'draft-hr-email', input: { kind: 'welcome', employeeId: recentHire && recentHire.id }, note: 'welcome' },
   { toolId: 'attendance-insight', input: { days: 30 } },
   { toolId: 'attendance-trend-explainer', input: { days: 30 } },
   { toolId: 'attendance-data-check', input: { days: 30 } },
@@ -99,11 +108,25 @@ const CASES = [
   { toolId: 'leave-conflict-check', input: { leaveRequestId: approvedLeave && approvedLeave.id }, note: 'already decided' },
   { toolId: 'leave-decision-email', input: { leaveRequestId: approvedLeave && approvedLeave.id } },
   { toolId: 'leave-decision-email', input: { leaveRequestId: pendingLeave && pendingLeave.id, kind: 'rejection' }, note: 'before the decision' },
+  { toolId: 'decide-leave', input: { leaveRequestId: pendingLeave && pendingLeave.id }, note: 'a card, no recommendation' },
+  { toolId: 'decide-leave', input: { leaveRequestId: approvedLeave && approvedLeave.id }, note: 'already decided: no card' },
+  { toolId: 'publish-announcement', input: { announcementId: draftAnnouncement.id }, note: 'a proposal only' },
+  { toolId: 'delete-announcement', input: { announcementId: draftAnnouncement.id }, note: 'a proposal only' },
+  { toolId: 'page-only-handoff', input: { topic: 'payroll-finalize', month: '2026-10' }, note: 'explains, opens the page' },
   { toolId: 'leave-trend-explainer', input: { days: 90 } },
   { toolId: 'payroll-validation', input: { payrollRunId: draftRun && draftRun.id } },
+  { toolId: 'payroll-variance-explainer', input: { payrollRunId: draftRun && draftRun.id } },
+  { toolId: 'payroll-communication', input: { kind: 'payslip-available' }, note: 'to everyone' },
+  { toolId: 'payroll-communication', input: { kind: 'attendance-query', employeeId: activeEmployee && activeEmployee.id } },
   { toolId: 'performance-feedback-summary', input: { employeeId: activeEmployee && activeEmployee.id } },
   { toolId: 'skill-gap-analyzer', input: { employeeId: activeEmployee && activeEmployee.id } },
   { toolId: 'training-recommendation', input: { employeeId: activeEmployee && activeEmployee.id } },
+  { toolId: 'learning-path', input: { employeeId: activeEmployee && activeEmployee.id } },
+  { toolId: 'training-feedback-summary', input: {} },
+  { toolId: 'internal-mobility', input: { designationId: activeEmployee && activeEmployee.designationId } },
+  { toolId: 'daily-workforce-summary', input: {} },
+  { toolId: 'daily-workforce-summary', input: { departmentId: activeEmployee && activeEmployee.departmentId }, note: 'one department' },
+  { toolId: 'draft-announcement', input: { kind: 'holiday', topic: 'the next public holiday' } },
   { toolId: 'analyze-survey-feedback', input: { surveyId: engagementSurvey && engagementSurvey.id } },
   { toolId: 'analyze-exit-interview', input: { surveyId: exitSurvey && exitSurvey.id, months: 12 } },
   { toolId: 'report-explainer', input: { reportType: 'attrition', months: 6 } },

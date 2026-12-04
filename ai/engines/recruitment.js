@@ -7,6 +7,22 @@
  */
 
 const { bullets, compose, confidenceFrom, matchSkills, money, percent, round, source } = require('../helpers');
+const { extractCandidateProposals } = require('../candidate-extraction');
+const { suggestSlots } = require('../interview-slots');
+const { addDays: addCalendarDays } = require('../leave-model');
+
+const FIELD_LABELS = {
+  fullName: 'Name',
+  email: 'Email',
+  phone: 'Phone',
+  currentTitle: 'Current title',
+  currentCompany: 'Current company',
+  experienceYears: 'Experience (years)',
+  noticePeriodDays: 'Notice period (days)',
+  education: 'Education',
+  skills: 'Skills',
+  certifications: 'Certifications',
+};
 
 const QUESTION_BANK = {
   behavioural: [
@@ -31,8 +47,11 @@ function skillQuestion(skill) {
   return `Walk me through a piece of work where you used ${skill}. What was hard about it, and what would you do differently now?`;
 }
 
+/** A detail the AI must not make up: HR fills it in before the email can be marked as sent. */
+const PENDING = (what) => `[${what} — HR to confirm]`;
+
 function emailTemplate(kind, context) {
-  const { candidateName, jobTitle, company, interviewDate, reason } = context;
+  const { candidateName, jobTitle, company, interviewDate, reason, startDate, salary, orientationDate, orientationNotes, managerName, buddyName } = context;
 
   const templates = {
     'interview-invitation': {
@@ -77,9 +96,34 @@ function emailTemplate(kind, context) {
       body: [
         `Hello ${candidateName},`,
         '',
-        `We are pleased to offer you the position of ${jobTitle} at ${company}. The full terms, including compensation, start date and benefits, are in the attached letter.`,
+        `We are pleased to offer you the position of ${jobTitle} at ${company}.`,
         '',
-        'Please review it and let us know if you have questions. We would be glad to welcome you to the team.',
+        'Offer details',
+        `- Position: ${jobTitle}`,
+        `- Start date: ${startDate || PENDING('start date')}`,
+        `- Annual compensation: ${salary ? money(salary) : PENDING('compensation')}`,
+        '- Benefits, notice and other terms: as set out in the company policies and your employment contract.',
+        '',
+        'Please review this offer and let us know your decision, or any questions, by reply. We would be glad to welcome you to the team.',
+        '',
+        'Best regards,',
+        'HR',
+      ],
+    },
+    welcome: {
+      subject: `Welcome to ${company}, ${String(candidateName).split(' ')[0]}!`,
+      body: [
+        `Hello ${candidateName},`,
+        '',
+        `We are delighted that you are joining ${company}${jobTitle && jobTitle !== 'the role' ? ` as ${jobTitle}` : ''}. Your first day is ${startDate || PENDING('first day')}.`,
+        '',
+        'Your first day',
+        `- Orientation: ${orientationDate || startDate || PENDING('orientation date')}`,
+        `- Where to go and what to bring: ${orientationNotes || PENDING('where to meet and what to bring')}`,
+        `- Your manager: ${managerName || PENDING('manager')}`,
+        `- Your buddy: ${buddyName || PENDING('buddy')}`,
+        '',
+        'If anything is unclear before then, reply to this email and we will help.',
         '',
         'Best regards,',
         'HR',
@@ -236,7 +280,37 @@ module.exports = [
       }
 
       const job = candidate ? db.byId('jobs', candidate.jobId) : null;
-      const facts = candidate
+      const proposals = cvText ? extractCandidateProposals(cvText) : [];
+      const find = (field) => proposals.find((item) => item.field === field);
+      const text = (value) => (Array.isArray(value) ? value.join(', ') : String(value));
+
+      const lower = (list) => (list || []).map((item) => String(item).toLowerCase());
+      const differences = [];
+      if (candidate) {
+        const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+        for (const [field, label] of [
+          ['fullName', 'Name'], ['email', 'Email'], ['phone', 'Phone'], ['currentTitle', 'Current title'],
+          ['currentCompany', 'Current company'], ['education', 'Education'],
+        ]) {
+          const found = find(field);
+          if (found && candidate[field] && !same(found.value, candidate[field])) {
+            differences.push(`${label}: the CV says "${text(found.value)}", the record says "${candidate[field]}"`);
+          }
+        }
+        const years = find('experienceYears');
+        if (years && Number(candidate.experienceYears) !== years.value) {
+          differences.push(`Experience: the CV says ${years.value} year(s), the record says ${candidate.experienceYears}`);
+        }
+        const skills = find('skills');
+        if (skills) {
+          const known = new Set(lower(candidate.skills));
+          const added = skills.value.filter((skill) => !known.has(skill.toLowerCase()));
+          if (added.length) differences.push(`Skills in the CV but not on the record: ${added.join(', ')}`);
+        }
+      }
+
+      const fromCv = proposals.map((item) => `${FIELD_LABELS[item.field] || item.field}: ${text(item.value)}`);
+      const recorded = candidate
         ? [
             `Applied for: ${job ? job.title : candidate.jobId}`,
             `Experience: ${candidate.experienceYears} year(s)`,
@@ -249,15 +323,33 @@ module.exports = [
           ]
         : [`CV text length: ${cvText.split(/\s+/).length} words`];
 
-      const summary = candidate
-        ? `${candidate.fullName} has ${candidate.experienceYears} year(s) of experience, currently working as ${candidate.currentTitle} at ${candidate.currentCompany}. Their recorded skills cover ${candidate.skills.slice(0, 4).join(', ')}.`
-        : 'Summary built from the uploaded CV text only — no candidate record is linked yet.';
+      let summary;
+      if (cvText) {
+        const name = find('fullName');
+        const years = find('experienceYears');
+        const title = find('currentTitle');
+        const company = find('currentCompany');
+        const skills = find('skills');
+        summary = proposals.length
+          ? `${name ? name.value : 'The candidate'}${years ? ` reports ${years.value} year(s) of experience` : ' has no experience stated'}${title ? `, most recently as ${title.value}${company ? ` at ${company.value}` : ''}` : ''}. ${skills ? `Skills listed include ${skills.value.slice(0, 5).join(', ')}.` : 'No skills section was found.'}`
+          : 'No candidate details could be read from this CV text. Check the text that was read, or enter the details by hand.';
+      } else {
+        summary = `${candidate.fullName} has ${candidate.experienceYears} year(s) of experience, currently working as ${candidate.currentTitle} at ${candidate.currentCompany}. Their recorded skills cover ${candidate.skills.slice(0, 4).join(', ')}. No CV text was supplied, so this restates the record only.`;
+      }
+
+      const title = candidate ? `CV summary — ${candidate.fullName}` : 'CV summary — uploaded document';
 
       return {
         output: compose([
-          candidate ? `CV summary — ${candidate.fullName}` : 'CV summary — uploaded document',
+          title,
           summary,
-          bullets(facts),
+          cvText && fromCv.length ? `Read from the CV\n${bullets(fromCv)}` : null,
+          cvText && candidate
+            ? differences.length
+              ? `Differs from the record\n${bullets(differences)}`
+              : 'Nothing in the CV conflicts with the record.'
+            : null,
+          cvText ? null : `On the record\n${bullets(recorded)}`,
           'Verify the claims in the CV during the interview; nothing here has been checked against evidence.',
         ]),
         sources: [
@@ -265,9 +357,19 @@ module.exports = [
           cvText ? source('document', 'cv-upload', 'CV text supplied by the browser') : null,
           job ? source('dataset', job.id, `Job: ${job.title}`) : null,
         ].filter(Boolean),
-        confidence: confidenceFrom({ evidence: candidate ? candidate.skills.length : 3, max: 0.72 }),
-        limitation: 'A restatement of recorded data, not verified fact. It must not be used on its own to screen anyone out.',
-        data: candidate ? { candidateId: candidate.id, skills: candidate.skills } : { skills: [] },
+        confidence: confidenceFrom({ evidence: cvText ? proposals.length : candidate.skills.length, max: 0.72 }),
+        limitation: cvText
+          ? 'Pattern matching over the CV text, not understanding: names, dates and employers can be misread, especially from scans. Confirm each field before it is saved, and do not use this on its own to screen anyone out.'
+          : 'A restatement of recorded data, not verified fact. It must not be used on its own to screen anyone out.',
+        data: {
+          target: 'candidate',
+          candidateId: candidate ? candidate.id : null,
+          proposals,
+          skills: find('skills') ? find('skills').value : candidate ? candidate.skills : [],
+          certifications: find('certifications') ? find('certifications').value : [],
+          differences,
+          decisionAllowed: false,
+        },
       };
     },
   },
@@ -337,12 +439,108 @@ module.exports = [
         limitation:
           'Keyword overlap on recorded skills, not an assessment of ability. A skill the candidate has but did not list will read as a gap.',
         data: {
+          target: 'candidate',
+          candidateId: candidate.id,
+          jobId: job.id,
           score: total,
           skillScore,
           experienceScore,
           salaryFit,
           matched,
           missing,
+          niceMatched,
+          nextStep: nextAction.replace(/^Suggested next step: /, ''),
+          decisionAllowed: false,
+        },
+      };
+    },
+  },
+
+  {
+    id: 'suggest-interview-slots',
+    module: 'recruitment',
+    label: 'Suggest Interview Slots',
+    purpose: 'Suggests interview times that avoid holidays, interviewer leave and double-booking',
+    input: {
+      candidateId: 'string — optional, to name the candidate',
+      jobId: 'string — optional',
+      interviewerEmployeeIds: 'string[] — the panel; without it only working hours and holidays are checked',
+      durationMinutes: 'number — default 45',
+      from: 'YYYY-MM-DD — default tomorrow',
+      days: 'number — how many days to look across, default 10, at most 30',
+      limit: 'number — how many times to suggest, default 6',
+    },
+    prompt: (input) =>
+      `Suggest interview times${input.candidateId ? ` for candidate ${input.candidateId}` : ''} with ${(input.interviewerEmployeeIds || []).length} interviewer(s)`,
+
+    run({ input, db, settings, now }) {
+      const candidate = input.candidateId ? db.byId('candidates', input.candidateId) : null;
+      const job = db.byId('jobs', input.jobId || (candidate && candidate.jobId));
+
+      const ids = [...new Set(input.interviewerEmployeeIds || [])];
+      const interviewers = ids.map((id) => db.byId('employees', id));
+      const unknown = ids.filter((id, index) => !interviewers[index]);
+      if (unknown.length) throw Object.assign(new Error(`Unknown interviewer: ${unknown.join(', ')}`), { status: 400 });
+
+      const durationMinutes = Math.min(480, Math.max(15, Number(input.durationMinutes) || 45));
+      const days = Math.min(30, Math.max(1, Number(input.days) || 10));
+      const limit = Math.min(20, Math.max(1, Number(input.limit) || 6));
+      const today = now.toISOString().slice(0, 10);
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(input.from || '') && input.from > today ? input.from : addCalendarDays(today, 1);
+
+      const result = suggestSlots({
+        interviewers,
+        durationMinutes,
+        from,
+        days,
+        limit,
+        work: (settings && settings.work) || {},
+        holidays: db.get('holidays'),
+        leave: db.get('leaveRequests'),
+        interviews: db.get('interviews'),
+        fallbackLocationId: job && job.locationId,
+      });
+
+      const pending = interviewers.filter((person) =>
+        db.get('leaveRequests').some((request) => request.status === 'pending' && request.employeeId === person.id && request.endDate >= from),
+      );
+      const names = interviewers.map((person) => person.fullName);
+      const who = names.length ? names.join(', ') : 'no interviewers chosen';
+
+      const lines = result.slots.map((slot) => `${slot.weekday} ${slot.date}, ${slot.time}–${slot.endTime}`);
+      const skippedLines = result.skipped.slice(0, 6).map((item) => `${item.date}: ${item.reason}`);
+
+      return {
+        output: compose([
+          result.slots.length
+            ? `${result.slots.length} suggested time(s) for a ${durationMinutes}-minute interview — ${who}`
+            : `No time found between ${result.window.from} and ${result.window.to} for a ${durationMinutes}-minute interview — ${who}`,
+          lines.length ? bullets(lines) : 'Try a longer window, a shorter interview or a different panel.',
+          skippedLines.length ? `Days left out\n${bullets(skippedLines)}` : null,
+          pending.length ? `Check before booking: ${pending.map((person) => person.fullName).join(', ')} ${pending.length === 1 ? 'has' : 'have'} a leave request still waiting for a decision.` : null,
+          names.length ? null : 'No interviewers were chosen, so only working hours and holidays were checked.',
+          'These are suggestions only. Nothing has been booked and the candidate has not been contacted.',
+        ]),
+        sources: [
+          candidate ? source('dataset', candidate.id, `Candidate: ${candidate.fullName}`) : null,
+          job ? source('dataset', job.id, `Job: ${job.title}`) : null,
+          ...interviewers.map((person) => source('dataset', person.id, `Interviewer: ${person.fullName}`)),
+          source('dataset', 'holidays', 'Holiday calendar'),
+          source('dataset', 'leaveRequests', 'Approved leave'),
+          source('dataset', 'interviews', 'Scheduled interviews'),
+        ].filter(Boolean),
+        confidence: confidenceFrom({ evidence: names.length + (result.skipped.length ? 1 : 0) + 1, max: 0.75 }),
+        limitation:
+          'Based on recorded holidays, approved leave and scheduled interviews. It cannot see personal calendars or meetings kept elsewhere, so confirm with the interviewers before booking.',
+        data: {
+          target: 'interview',
+          candidateId: candidate ? candidate.id : null,
+          interviewerEmployeeIds: ids,
+          durationMinutes,
+          slots: result.slots,
+          skipped: result.skipped,
+          window: result.window,
+          panelChecked: names.length > 0,
           decisionAllowed: false,
         },
       };
@@ -355,12 +553,14 @@ module.exports = [
     label: 'Draft HR Email',
     purpose: 'Drafts offers, invitations, reminders and rejection emails',
     input: {
-      kind: 'string — interview-invitation | follow-up | rejection | offer | leave-approval | leave-rejection',
+      kind: 'string — interview-invitation | follow-up | rejection | offer | welcome | leave-approval | leave-rejection',
       candidateId: 'string (optional)',
       employeeId: 'string (optional)',
       recipientName: 'string (optional)',
       interviewDate: 'string (optional)',
       reason: 'string (optional)',
+      startDate: 'string (optional) — offer: the joining date',
+      offeredSalary: 'number (optional) — offer: annual compensation; left as a placeholder when absent',
     },
     prompt: (input) => `Draft a ${input.kind || 'follow-up'} email`,
 
@@ -370,13 +570,37 @@ module.exports = [
       const employee = input.employeeId ? db.byId('employees', input.employeeId) : null;
       const job = candidate ? db.byId('jobs', candidate.jobId) : null;
 
+      // A welcome email draws on the new hire's record and onboarding details.
+      const record = kind === 'welcome' && employee ? db.get('onboarding').find((item) => item.employeeId === employee.id) : null;
+      const personName = (id) => {
+        const person = id ? db.byId('employees', id) : null;
+        return person ? person.fullName : null;
+      };
+      const welcome =
+        kind === 'welcome' && employee
+          ? {
+              startDate: (record && record.startDate) || employee.joiningDate,
+              orientationDate: record && record.orientationDate,
+              orientationNotes: record && record.orientationNotes,
+              managerName: personName(employee.reportingManagerId),
+              buddyName: personName(record && record.buddyEmployeeId),
+            }
+          : null;
+      const designation = employee && employee.designationId ? db.byId('designations', employee.designationId) : null;
+
       const recipientName = input.recipientName || (candidate && candidate.fullName) || (employee && employee.fullName) || 'there';
       const template = emailTemplate(kind, {
         candidateName: recipientName,
-        jobTitle: job ? job.title : input.jobTitle || 'the role',
+        jobTitle: job ? job.title : designation ? designation.title : input.jobTitle || 'the role',
         company: settings.company.name,
         interviewDate: input.interviewDate || null,
         reason: input.reason || null,
+        startDate: input.startDate || (welcome ? welcome.startDate : null),
+        salary: Number(input.offeredSalary) > 0 ? Number(input.offeredSalary) : null,
+        orientationDate: welcome ? welcome.orientationDate : null,
+        orientationNotes: welcome ? welcome.orientationNotes : null,
+        managerName: welcome ? welcome.managerName : null,
+        buddyName: welcome ? welcome.buddyName : null,
       });
 
       const sources = [
@@ -389,12 +613,19 @@ module.exports = [
         output: compose([
           `Subject: ${template.subject}`,
           template.body.join('\n'),
-          'Nothing is sent automatically — review, edit, then send and mark it as sent.',
+          'Nothing is sent automatically — review, edit, then send it yourself and mark it as sent.',
         ]),
         sources: sources.length ? sources : [source('dataset', 'manual', 'Details supplied in the request')],
         confidence: 0.6,
         limitation: 'A template, not legal wording. Check anything contractual — an offer or a rejection — before sending.',
-        data: { kind, subject: template.subject, recipientName },
+        data: {
+          kind,
+          subject: template.subject,
+          recipientName,
+          candidateId: candidate ? candidate.id : null,
+          placeholders: template.body.join('\n').match(/\[[^\]]+ — HR to confirm\]/g) || [],
+          decisionAllowed: false,
+        },
       };
     },
   },

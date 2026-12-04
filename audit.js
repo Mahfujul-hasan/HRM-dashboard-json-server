@@ -61,6 +61,28 @@ const STATUS_ACTIONS = {
   aiRun: { approved: 'ai.approve', rejected: 'ai.reject' },
 };
 
+/**
+ * The action name an entry is stored under. Most are `entity.method`; a status change, an
+ * approved salary structure and a revised one get names HR can filter by.
+ */
+function resolveAction(entity, method, changes) {
+  const statusMap = STATUS_ACTIONS[entity];
+  // Candidates move by `stage`; everything else that has states uses `status`.
+  const state = changes.newValue && (changes.newValue.status || changes.newValue.stage);
+  if (statusMap && method === 'update' && state && statusMap[state]) return statusMap[state];
+
+  if (entity === 'salaryStructure') {
+    const next = changes.newValue || {};
+    // Approval is the update that fills in `approvedBy`.
+    if (method === 'update' && next.approvedBy && !(changes.oldValue && changes.oldValue.approvedBy)) {
+      return 'salary.approve';
+    }
+    // A revision is a new structure that replaces an earlier one; a first structure is a plain create.
+    if (method === 'create' && next.previousStructureId) return 'salary.revise';
+  }
+  return `${entity}.${method}`;
+}
+
 function redact(value) {
   if (!value || typeof value !== 'object') return value;
   const copy = Array.isArray(value) ? [] : {};
@@ -122,10 +144,23 @@ function userFromRequest(db, req) {
     const payload = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
     const users = db.get('users').value() || [];
     const user = users.find((item) => item.id === payload.sub);
-    return user ? { id: user.id, email: user.email } : { id: payload.sub, email: payload.email };
+    // The role is read from the user's record, never from the token: a token cannot grant itself one.
+    return user ? { id: user.id, email: user.email, role: user.role } : { id: payload.sub, email: payload.email };
   } catch {
     return null;
   }
+}
+
+/**
+ * The AI run a change is attributed to. The browser sends `X-AI-Run-Id` on the write it makes
+ * when a person confirms something the assistant proposed; older screens put `aiRunId` in the
+ * body. Either way it only counts if that run exists, so an entry cannot point at nothing.
+ */
+function aiRunIdOf(db, req) {
+  const claimed = req.get('x-ai-run-id') || (req.body && req.body.aiRunId) || null;
+  if (typeof claimed !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(claimed)) return null;
+  const runs = db.get('aiRuns').value() || [];
+  return runs.some((run) => run.id === claimed) ? claimed : null;
 }
 
 function createAuditMiddleware(router, options = {}) {
@@ -198,11 +233,7 @@ function createAuditMiddleware(router, options = {}) {
       // An update that changed nothing is not worth an entry.
       if (!changes) return;
 
-      let resolvedAction = `${entity}.${action}`;
-      const statusMap = STATUS_ACTIONS[entity];
-      if (statusMap && action === 'update' && changes.newValue && statusMap[changes.newValue.status]) {
-        resolvedAction = statusMap[changes.newValue.status];
-      }
+      const resolvedAction = resolveAction(entity, action, changes);
 
       append({
         id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
@@ -214,7 +245,7 @@ function createAuditMiddleware(router, options = {}) {
         userEmail: req.auditUser ? req.auditUser.email : null,
         oldValue: changes.oldValue,
         newValue: changes.newValue,
-        aiRunId: (req.body && req.body.aiRunId) || null,
+        aiRunId: aiRunIdOf(db, req),
         details: null,
         ip: req.ip,
         userAgent: req.get('user-agent') || null,
@@ -226,4 +257,4 @@ function createAuditMiddleware(router, options = {}) {
   };
 }
 
-module.exports = { createAuditMiddleware, TRACKED, diff, labelOf };
+module.exports = { aiRunIdOf, createAuditMiddleware, TRACKED, diff, labelOf, resolveAction };

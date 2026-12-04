@@ -15,7 +15,7 @@
  */
 
 const crypto = require('crypto');
-const { labelOf } = require('./audit');
+const { aiRunIdOf, labelOf } = require('./audit');
 const { planDecision, leaveYearOf } = require('./leave-decision');
 
 const newId = (prefix) => `${prefix}_${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
@@ -91,7 +91,8 @@ function createLeaveRoutes(router) {
             id: newId('aud'),
             userId: req.auditUser ? req.auditUser.id : null,
             userEmail: req.auditUser ? req.auditUser.email : null,
-            aiRunId: null,
+            // Set when HR pressed the button on a card the assistant put in the chat.
+            aiRunId: aiRunIdOf(db, req),
             ip: req.ip,
             userAgent: req.get('user-agent') || null,
             createdAt: now,

@@ -8,6 +8,10 @@ const { createUploadRoutes } = require("./uploads");
 const { createAiRoutes } = require("./ai");
 const { createSearchMiddleware } = require("./search");
 const { createLeaveRoutes } = require("./leave");
+const { createPayrollRoutes } = require("./payroll");
+const { createStatsRoutes } = require("./stats");
+const { createReportRoutes } = require("./reports");
+const { createSystemRoutes } = require("./system");
 
 // DB_FILE env lets you run against a copy (e.g. to try changes without touching db.json).
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, "db.json");
@@ -33,6 +37,7 @@ const COLLECTIONS = [
   "jobs",
   "candidates",
   "interviews",
+  "candidateEmails",
   "onboarding",
   "onboardingTasks",
   "performanceCycles",
@@ -108,6 +113,38 @@ const middlewares = jsonServer.defaults();
 
 const port = process.env.PORT || 8080;
 
+/**
+ * json-server keeps the database in memory and never re-reads the file, so `npm run seed`
+ * (or a hand edit) while the server runs would leave it serving stale data — and the next
+ * write would overwrite the file with that stale state. Watch the file and reload the
+ * in-memory state when it changes on disk. Our own writes leave file == memory, so they are
+ * ignored. Set WATCH=off to disable.
+ */
+function watchDbFile() {
+  const dir = path.dirname(DB_FILE);
+  const name = path.basename(DB_FILE);
+  let timer = null;
+
+  fs.watch(dir, (event, file) => {
+    if (file !== name) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      let onDisk;
+      try {
+        onDisk = JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
+      } catch (err) {
+        // Half-written file (seed still running) — the next change event retries.
+        return;
+      }
+      if (JSON.stringify(onDisk) === JSON.stringify(router.db.getState())) return;
+      router.db.setState(onDisk);
+      console.log(`${name} changed on disk — reloaded.`);
+    }, 500);
+  });
+}
+
+if (process.env.WATCH !== "off") watchDbFile();
+
 server.use(middlewares);
 server.use(jsonServer.bodyParser);
 // `?_delay=…` / `?_fail=…` and the SIM_* env vars, for testing loading and error states.
@@ -134,10 +171,18 @@ server.use(createAuditMiddleware(router));
 server.use(createAuthRoutes(router));
 // /leave/requests/:id/decision — approve, reject or cancel: request, balance and attendance together.
 server.use(createLeaveRoutes(router));
+// /payroll/preview — the month's pay, calculated and returned without writing anything.
+server.use(createPayrollRoutes(router));
 // /uploads — multipart upload, listing, download and delete.
 server.use(createUploadRoutes(router));
 // /ai/* — mock AI gateway: tool catalogue, runs, regenerate and review.
 server.use(createAiRoutes(router));
+// /stats/dashboard — KPIs, charts and upcoming dates, counted from the records with filters.
+server.use(createStatsRoutes(router));
+// /reports/definitions and /reports/:id — the report engine: columns, rows, summary and chart.
+server.use(createReportRoutes(router));
+// /audit/retention and /backups — audit-log retention and backups driven by settings.
+server.use(createSystemRoutes(router));
 server.use(router);
 
 server.listen(port, "0.0.0.0", () => {

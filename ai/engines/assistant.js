@@ -7,7 +7,11 @@
  * the collections and returns the rows it used, so the answer can be traced.
  */
 
-const { addDays, average, bullets, compose, confidenceFrom, percent, round, money, source, table, tally, ymd } = require('../helpers');
+const { findEmployees } = require('../employee-match');
+const LOOKUPS = require('../lookups');
+const permissions = require('../permissions');
+const { addDays, average, bullets, compose, confidenceFrom, percent, round, money, monthFromText, source, table, tally, ymd } = require('../helpers');
+const B = require('../blocks');
 
 /** Fields that only appear when the question explicitly asks for them. */
 const SENSITIVE = ['salary', 'pay', 'compensation', 'bank', 'ctc'];
@@ -26,27 +30,83 @@ function designationTitle(db, id) {
   return designation ? designation.title : id;
 }
 
-/** Employees whose name appears in the question. */
-function findEmployees(db, text) {
-  const haystack = String(text).toLowerCase();
-  return db
-    .get('employees')
-    .filter((employee) => {
-      const full = employee.fullName.toLowerCase();
-      if (haystack.includes(full)) return true;
-      if (employee.employeeId && haystack.includes(employee.employeeId.toLowerCase())) return true;
-      // A distinctive single name is enough, as long as it is not a very short token.
-      return employee.lastName.length > 3 && haystack.includes(` ${employee.lastName.toLowerCase()}`);
-    })
-    .slice(0, 5);
-}
-
 /**
  * Handlers run in order and the first match answers, so the specific ones come first.
  * "How many people are on leave today?" is a leave question, not a headcount question, which
  * is why the headcount patterns refuse the qualifiers that belong to another handler.
  */
+/** Where each older handler's answer can be opened. */
+const DEFAULT_LINKS = {
+  'on-leave': () => ({ label: 'Open Leave requests', ref: B.ref.page('leave-requests', { status: 'approved' }) }),
+  probation: () => ({ label: 'Open Employees on probation', ref: B.ref.page('employees', { status: 'probation' }) }),
+  exits: () => ({ label: 'Open the Attrition report', ref: B.ref.report('attrition') }),
+  onboarding: () => ({ label: 'Open Onboarding', ref: B.ref.page('onboarding') }),
+  birthdays: () => ({ label: 'Open the Birthdays report', ref: B.ref.report('birthdays-anniversaries') }),
+  'training-status': () => ({ label: 'Open Training', ref: B.ref.page('training') }),
+  'performance-status': () => ({ label: 'Open Performance', ref: B.ref.page('performance') }),
+  'employee-lookup': (result) => (result.context && result.context.employeeId ? { label: 'Open the employee', ref: B.ref.employee(result.context.employeeId) } : null),
+};
+
 const HANDLERS = [
+  ...LOOKUPS,
+  {
+    // "Show me all employees in the Sales department", "who works in engineering". It steps
+    // aside (returns null) when no department is named, so a general question reaches headcount.
+    key: 'department-staff',
+    patterns: [
+      /\b(employees?|people|staff|members|team)\b(?!.*\b(on leave|absent|late|present|joined|left|resigned|probation|birthday)\b).*\b(in|of|from|under|within)\b/i,
+      /\bwho (works?|is) (in|at|under)\b/i,
+    ],
+    run({ db, message }) {
+      const lower = ` ${message.toLowerCase()} `;
+      const departments = db.get('departments');
+      // Longest name first, so "Customer Support" is not read as a shorter name inside it.
+      const named = [...departments]
+        .sort((a, b) => b.name.length - a.name.length)
+        .find((department) => lower.includes(department.name.toLowerCase()));
+      if (!named) return null;
+
+      // A department's teams count as part of it.
+      const ids = new Set([named.id, ...departments.filter((department) => department.parentId === named.id).map((department) => department.id)]);
+      const people = db
+        .get('employees')
+        .filter((employee) => ids.has(employee.departmentId) && ['active', 'probation'].includes(employee.status))
+        .sort((a, b) => a.fullName.localeCompare(b.fullName));
+      const onProbation = people.filter((employee) => employee.status === 'probation').length;
+
+      return {
+        text: compose([
+          `${people.length} people work in ${named.name}${onProbation ? ` (${onProbation} on probation)` : ''}.`,
+          people.length
+            ? bullets(people.slice(0, 25).map((employee) => `${employee.fullName} — ${designationTitle(db, employee.designationId)}, ${employee.status}`))
+            : null,
+          people.length > 25 ? `…and ${people.length - 25} more.` : null,
+        ]),
+        blocks: [
+          B.text(`${people.length} people work in ${named.name}${onProbation ? `, ${onProbation} of them on probation` : ''}.`),
+          people.length
+            ? B.table({
+                title: `${named.name} staff`,
+                columns: [{ label: 'Name' }, { label: 'Role' }, { label: 'Status' }],
+                rows: people.map((employee) => ({
+                  cells: [employee.fullName, designationTitle(db, employee.designationId), employee.status],
+                  ref: B.ref.employee(employee.id),
+                })),
+              })
+            : null,
+          B.navigate({
+            label: `Open ${named.name} in Employees`,
+            description: 'The full list, with filters and actions',
+            ref: B.ref.page('employees', { departmentId: named.id }),
+          }),
+        ].filter(Boolean),
+        sources: [source('dataset', 'employees', `Employees in ${named.name}`)],
+        data: { department: named.name, count: people.length, employeeIds: people.map((employee) => employee.id) },
+        evidence: people.length + 5,
+      };
+    },
+  },
+
   {
     key: 'headcount',
     patterns: [
@@ -60,8 +120,31 @@ const HANDLERS = [
       const byStatus = tally(employees.map((employee) => employee.status));
       const byDepartment = tally(active.map((employee) => departmentName(db, employee.departmentId)));
       const byType = tally(active.map((employee) => employee.employmentType));
+      const onProbation = byStatus.find((item) => item.key === 'probation')?.count || 0;
+
+      // By department id, so each bar can open the Employees page already filtered to it.
+      const departments = db
+        .get('departments')
+        .map((department) => ({ department, count: active.filter((employee) => employee.departmentId === department.id).length }))
+        .filter((item) => item.count > 0)
+        .sort((a, b) => b.count - a.count);
 
       return {
+        blocks: [
+          B.text(`${active.length} employees are currently on the books, out of ${employees.length} records in total.`),
+          B.stat([
+            { label: 'On the books', value: active.length },
+            { label: 'On probation', value: onProbation, tone: onProbation ? 'warn' : undefined },
+            { label: 'Records in total', value: employees.length, hint: 'including former staff' },
+          ]),
+          B.chart({
+            title: 'People by department',
+            kind: 'bar',
+            unit: 'people',
+            data: departments.map((item) => ({ label: item.department.name, value: item.count, ref: B.ref.page('employees', { departmentId: item.department.id }) })),
+          }),
+          B.navigate({ label: 'Open Employees', ref: B.ref.page('employees') }),
+        ],
         text: compose([
           `${active.length} employees are currently on the books (${byStatus.find((item) => item.key === 'probation')?.count || 0} of them on probation), out of ${employees.length} records in total.`,
           `By department\n${table(byDepartment.map((item) => ({ label: item.key, value: item.count })))}`,
@@ -141,7 +224,37 @@ const HANDLERS = [
         return employee ? employee.fullName : id;
       };
 
+      // What was actually counted: the day asked about, or the latest day that has records.
+      const shownDate = records.length ? records[0].date : date;
+      const statusTone = { present: 'good', late: 'warn', absent: 'bad' };
+      const personRow = (record, cells) => ({ cells, ref: B.ref.employee(record.employeeId) });
+
       return {
+        blocks: [
+          B.text([note, `${records.length} attendance record(s) for ${shownDate}.`].filter(Boolean).join(' ')),
+          byStatus.length
+            ? B.stat(byStatus.slice(0, 4).map((item) => ({ label: item.key, value: item.count, tone: statusTone[item.key] })))
+            : null,
+          late.length
+            ? B.table({
+                title: 'Late',
+                columns: [{ label: 'Who' }, { label: 'In at' }, { label: 'Minutes late', align: 'right' }],
+                rows: late.map((record) => personRow(record, [name(record.employeeId), record.checkIn, record.lateMinutes])),
+              })
+            : null,
+          absent.length
+            ? B.table({
+                title: 'Absent',
+                columns: [{ label: 'Who' }],
+                rows: absent.map((record) => personRow(record, [name(record.employeeId)])),
+              })
+            : null,
+          B.navigate({
+            label: `Open attendance for ${shownDate}`,
+            description: 'Correct a record or enter a missing day',
+            ref: B.ref.page('attendance', { date: shownDate }),
+          }),
+        ].filter(Boolean),
         text: compose([
           note,
           `${records.length} attendance record(s) for that day.`,
@@ -167,6 +280,20 @@ const HANDLERS = [
         .sort((a, b) => b.joiningDate.localeCompare(a.joiningDate));
 
       return {
+        blocks: [
+          B.text(`${joiners.length} employee(s) joined in the last 45 days.`),
+          joiners.length
+            ? B.table({
+                title: 'New joiners',
+                columns: [{ label: 'Who' }, { label: 'Role' }, { label: 'Department' }, { label: 'Joined' }],
+                rows: joiners.map((employee) => ({
+                  cells: [employee.fullName, designationTitle(db, employee.designationId), departmentName(db, employee.departmentId), employee.joiningDate],
+                  ref: B.ref.employee(employee.id),
+                })),
+              })
+            : null,
+          joiners.length ? B.navigate({ label: 'Open Onboarding', description: 'Check their first weeks', ref: B.ref.page('onboarding') }) : null,
+        ].filter(Boolean),
         text: compose([
           `${joiners.length} employee(s) joined in the last 45 days.`,
           joiners.length
@@ -223,6 +350,29 @@ const HANDLERS = [
       const pending = db.get('leaveRequests').filter((request) => request.status === 'pending');
 
       return {
+        blocks: [
+          B.text(`${pending.length} leave request(s) are waiting for a decision.`),
+          pending.length
+            ? B.table({
+                title: 'Waiting for a decision',
+                columns: [{ label: 'Who' }, { label: 'Type' }, { label: 'From' }, { label: 'To' }, { label: 'Days', align: 'right' }],
+                rows: pending.map((request) => {
+                  const employee = db.byId('employees', request.employeeId);
+                  const type = db.byId('leaveTypes', request.leaveTypeId);
+                  return {
+                    cells: [employee ? employee.fullName : request.employeeId, type ? type.name : null, request.startDate, request.endDate, request.days],
+                    ref: employee ? B.ref.employee(employee.id) : undefined,
+                  };
+                }),
+              })
+            : null,
+          // The decision is made on the Leave page, with its checks; the answer only points there.
+          B.navigate({
+            label: 'Review in Leave requests',
+            description: 'Check conflicts and decide there',
+            ref: B.ref.page('leave-requests', { status: 'pending' }),
+          }),
+        ].filter(Boolean),
         text: compose([
           `${pending.length} leave request(s) are waiting for a decision.`,
           pending.length
@@ -251,9 +401,33 @@ const HANDLERS = [
       const candidates = db.get('candidates');
       const byStage = tally(candidates.filter((candidate) => !['rejected', 'joined'].includes(candidate.stage)).map((candidate) => candidate.stage));
 
+      const openings = jobs.reduce((sum, job) => sum + job.openings, 0);
+
       return {
+        blocks: [
+          B.text(`${jobs.length} open job(s) covering ${openings} opening(s), with ${candidates.length} candidate(s) on record.`),
+          B.stat([
+            { label: 'Open jobs', value: jobs.length },
+            { label: 'Openings', value: openings },
+            { label: 'Candidates on record', value: candidates.length },
+          ]),
+          jobs.length
+            ? B.table({
+                title: 'Open jobs',
+                columns: [{ label: 'Job' }, { label: 'Department' }, { label: 'Openings', align: 'right' }, { label: 'Candidates', align: 'right' }, { label: 'Closes' }],
+                rows: jobs.map((job) => ({
+                  cells: [job.title, departmentName(db, job.departmentId), job.openings, candidates.filter((candidate) => candidate.jobId === job.id).length, job.closingDate],
+                  ref: B.ref.job(job.id),
+                })),
+              })
+            : null,
+          byStage.length
+            ? B.chart({ title: 'Active pipeline', kind: 'bar', unit: 'candidates', data: byStage.map((item) => ({ label: item.key, value: item.count })) })
+            : null,
+          B.navigate({ label: 'Open Candidates', ref: B.ref.page('candidates') }),
+        ].filter(Boolean),
         text: compose([
-          `${jobs.length} open job(s) covering ${jobs.reduce((sum, job) => sum + job.openings, 0)} opening(s), with ${candidates.length} candidate(s) on record.`,
+          `${jobs.length} open job(s) covering ${openings} opening(s), with ${candidates.length} candidate(s) on record.`,
           jobs.length
             ? bullets(
                 jobs.map((job) => {
@@ -372,18 +546,50 @@ const HANDLERS = [
   {
     key: 'payroll-summary',
     patterns: [/payroll (summary|total|cost)/i, /salary (cost|bill|total)/i, /how much .*(payroll|salaries)/i],
-    run({ db }) {
+    run({ db, now, message }) {
       const runs = db.get('payrollRuns').sort((a, b) => a.month.localeCompare(b.month));
       const latest = runs.filter((run) => run.status === 'finalized').slice(-1)[0];
       const draft = runs.find((run) => run.status === 'draft');
       const recent = runs.slice(-6);
 
+      // "...for October": that month's run, not the latest one.
+      const asked = monthFromText(message, now);
+      const focus = asked ? runs.find((run) => run.month === asked) : latest;
+      const lead = asked
+        ? focus
+          ? `Payroll for ${focus.month} (${focus.status}): ${money(focus.totalGross)} gross, ${money(focus.totalDeductions)} deductions, ${money(focus.totalNet)} net across ${focus.employeeCount} employees.`
+          : `There is no payroll run for ${asked}.`
+        : latest
+          ? `The most recent finalised run is ${latest.month}: ${money(latest.totalGross)} gross, ${money(latest.totalDeductions)} deductions, ${money(latest.totalNet)} net across ${latest.employeeCount} employees.`
+          : 'No finalised payroll run yet.';
+
       return {
+        blocks: [
+          B.text(lead),
+          focus
+            ? B.stat([
+                { label: 'Gross', value: money(focus.totalGross) },
+                { label: 'Deductions', value: money(focus.totalDeductions) },
+                { label: 'Net pay', value: money(focus.totalNet), hint: focus.status },
+                { label: 'Employees', value: focus.employeeCount },
+              ])
+            : null,
+          recent.length
+            ? B.chart({
+                title: 'Net pay by month ($)',
+                kind: 'bar',
+                data: recent.map((run) => ({ label: `${run.month} (${run.status})`, value: Math.round(run.totalNet), ref: B.ref.payrollRun(run.month) })),
+              })
+            : null,
+          B.navigate(
+            focus
+              ? { label: `Open the ${focus.month} run`, description: 'Validate, review payslips and finalise there', ref: B.ref.payrollRun(focus.month) }
+              : { label: 'Open Payroll', ref: B.ref.page('payroll') },
+          ),
+        ].filter(Boolean),
         text: compose([
-          latest
-            ? `The most recent finalised run is ${latest.month}: ${money(latest.totalGross)} gross, ${money(latest.totalDeductions)} deductions, ${money(latest.totalNet)} net across ${latest.employeeCount} employees.`
-            : 'No finalised payroll run yet.',
-          draft ? `${draft.month} is still in draft with ${draft.validationWarnings.length} validation warning(s).` : null,
+          lead,
+          draft && !asked ? `${draft.month} is still in draft with ${draft.validationWarnings.length} validation warning(s).` : null,
           recent.length
             ? `Recent runs\n${table(recent.map((run) => ({ label: `${run.month} (${run.status})`, value: money(run.totalNet) })))}`
             : null,
@@ -457,12 +663,13 @@ const HANDLERS = [
   {
     key: 'employee-lookup',
     patterns: [/tell me about/i, /who is\b/i, /details? (of|for)\b/i, /profile of/i, /\brecord of\b/i, /leave balance/i, /salary of/i],
-    run({ db, message, now }) {
+    run({ db, message, now, role = permissions.DEFAULT_ROLE }) {
       const matches = findEmployees(db, message);
       if (!matches.length) return null;
 
       const employee = matches[0];
-      const wantsSensitive = SENSITIVE.some((word) => message.toLowerCase().includes(word));
+      // Pay is shown only when asked for, and only to a role that may see it.
+      const wantsSensitive = SENSITIVE.some((word) => message.toLowerCase().includes(word)) && permissions.canSeeSensitive(role);
       const manager = employee.reportingManagerId ? db.byId('employees', employee.reportingManagerId) : null;
       const location = db.byId('locations', employee.locationId);
 
@@ -516,8 +723,21 @@ const HANDLERS = [
     run({ db }) {
       const parents = db.get('departments').filter((department) => department.parentId === null);
       const active = activeEmployees(db);
+      const staffOf = (department) => active.filter((employee) => employee.departmentId === department.id).length;
 
       return {
+        blocks: [
+          B.text(`${parents.length} departments and ${db.get('departments').length - parents.length} teams, ${active.length} active employees.`),
+          B.chart({
+            title: 'People by department',
+            kind: 'bar',
+            unit: 'people',
+            data: [...parents]
+              .sort((a, b) => staffOf(b) - staffOf(a))
+              .map((department) => ({ label: department.name, value: staffOf(department), ref: B.ref.page('employees', { departmentId: department.id }) })),
+          }),
+          B.navigate({ label: 'Open Departments', ref: B.ref.page('departments') }),
+        ],
         text: compose([
           `${parents.length} departments and ${db.get('departments').length - parents.length} teams, ${active.length} active employees.`,
           table(
@@ -578,7 +798,7 @@ module.exports = [
     input: { question: 'string — a plain-language question about the HR data' },
     prompt: (input) => String(input.question || '').trim(),
 
-    run({ input, db, now, tools }) {
+    run({ input, db, now, tools, role = permissions.DEFAULT_ROLE }) {
       const message = String(input.question || '').trim();
       if (!message) throw Object.assign(new Error('A question is required'), { status: 400 });
 
@@ -586,8 +806,24 @@ module.exports = [
 
       for (const handler of HANDLERS) {
         if (!handler.patterns.some((pattern) => pattern.test(message))) continue;
-        const result = handler.run({ db, now, message, tools: available });
+        const result = handler.run({ db, now, message, tools: available, role });
         if (!result) continue;
+
+        // The question was understood; this role may not have the answer. Said plainly, not as "I don't know".
+        const allowed = permissions.canUseLookup(role, handler.key);
+        if (!allowed.ok) {
+          return {
+            output: `${allowed.reason} Ask an HR administrator.`,
+            sources: [source('dataset', 'permissions', 'Role permissions')],
+            confidence: 0.9,
+            limitation: 'This answer is withheld by the role permission matrix, not by a lack of data.',
+            data: { handler: handler.key, withheld: true },
+          };
+        }
+
+        // Every answer can be opened where it lives: an older handler that built no blocks gets its text and a link.
+        const link = DEFAULT_LINKS[handler.key] ? DEFAULT_LINKS[handler.key](result) : null;
+        const blocks = result.blocks || (link ? [B.text(result.text), B.navigate(link)] : null);
 
         return {
           output: result.text,
@@ -595,6 +831,7 @@ module.exports = [
           confidence: confidenceFrom({ evidence: result.evidence || 5, max: 0.85, base: 0.55 }),
           limitation: 'Counted from the records as they stand — anything not entered in the system is not included.',
           data: { handler: handler.key, ...result.data },
+          ...(blocks ? { blocks } : {}),
           context: result.context || null,
         };
       }
