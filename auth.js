@@ -60,11 +60,15 @@ function findUserById(db, id) {
 }
 
 function recordAudit(db, action, user, details) {
+  const who = user ? user.email : details && details.email ? details.email : null;
   const entry = {
     id: `al_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     action,
+    entity: "session",
+    entityId: null,
+    entityLabel: who,
     userId: user ? user.id : null,
-    userEmail: user ? user.email : details && details.email ? details.email : null,
+    userEmail: who,
     details: details || null,
     createdAt: new Date().toISOString(),
   };

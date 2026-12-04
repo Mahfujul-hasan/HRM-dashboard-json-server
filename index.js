@@ -113,6 +113,38 @@ const middlewares = jsonServer.defaults();
 
 const port = process.env.PORT || 8080;
 
+/**
+ * json-server keeps the database in memory and never re-reads the file, so `npm run seed`
+ * (or a hand edit) while the server runs would leave it serving stale data — and the next
+ * write would overwrite the file with that stale state. Watch the file and reload the
+ * in-memory state when it changes on disk. Our own writes leave file == memory, so they are
+ * ignored. Set WATCH=off to disable.
+ */
+function watchDbFile() {
+  const dir = path.dirname(DB_FILE);
+  const name = path.basename(DB_FILE);
+  let timer = null;
+
+  fs.watch(dir, (event, file) => {
+    if (file !== name) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      let onDisk;
+      try {
+        onDisk = JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
+      } catch (err) {
+        // Half-written file (seed still running) — the next change event retries.
+        return;
+      }
+      if (JSON.stringify(onDisk) === JSON.stringify(router.db.getState())) return;
+      router.db.setState(onDisk);
+      console.log(`${name} changed on disk — reloaded.`);
+    }, 500);
+  });
+}
+
+if (process.env.WATCH !== "off") watchDbFile();
+
 server.use(middlewares);
 server.use(jsonServer.bodyParser);
 // `?_delay=…` / `?_fail=…` and the SIM_* env vars, for testing loading and error states.
